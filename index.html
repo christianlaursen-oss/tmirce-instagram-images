@@ -314,11 +314,29 @@ const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 // An event album's date is the workout's date; the catch-all group album uses each photo's own date.
 const workoutDate = (a, p) => a.title.trim().toLowerCase() === "meetup group photo album" ? (p.date || a.date || "") : (a.date || p.date || "");
 const seasonOf = iso => ({ 12: "winter", 1: "winter", 2: "winter", 3: "spring", 4: "spring", 5: "spring", 6: "summer", 7: "summer", 8: "summer" })[+iso.slice(5, 7)] || "fall";
-function defaultCaption(album, photo) {
+/* Quotes never repeat: skip any quote that is waiting, queued or already posted, until every quote has been used once;
+   after that, reuse the one posted longest ago. Club lines also avoid ones currently waiting or queued. */
+const quoteOf = cap => { const m = /^\u201c(.+?)\u201d \u2014 /.exec((cap || "").trim()); return m ? m[1] : null; };
+function quoteUse(all) {
+  const used = new Map();
+  for (const i of all) {
+    if (!Array.isArray(i.labels)) continue;
+    const c = capOf(i), q = quoteOf(c);
+    if (i.state === "open") { used.set(c.trim(), Infinity); if (q) used.set(q, Infinity); }
+    else if (q && labels(i).includes("posted")) used.set(q, Math.max(used.get(q) || 0, Date.parse(i.closed_at) || 0));
+  }
+  return used;
+}
+function chooseQuote(used) {
+  let opts = CAP.quotes.filter(q => !used.has(q.text));
+  if (!opts.length) { const old = Math.min(...CAP.quotes.map(q => used.get(q.text) || 0)); opts = CAP.quotes.filter(q => (used.get(q.text) || 0) === old); }
+  const q = pick(opts); used.set(q.text, Infinity); return q;
+}
+function defaultCaption(album, photo, used = new Map()) {
   const title = album.title.trim();
   for (const r of CAP.rules) if (new RegExp(r.album_title_matches, "i").test(title)) return r.caption;
   const kind = pick(CAP.other_kinds), when = workoutDate(album, photo);
-  if (kind === "quote") { const q = pick(CAP.quotes); return "“" + q.text + "” — " + q.by + " " + q.emoji; }
+  if (kind === "quote") { const q = chooseQuote(used); return "“" + q.text + "” — " + q.by + " " + q.emoji; }
   if (kind === "throwback") {
     const ev = title.replace(/\s*\([A-Z][a-z]{2} \d{1,2}, \d{4}\)\s*$/, "").trim();
     const hasEv = ev && ev.toLowerCase() !== "meetup group photo album";
@@ -326,7 +344,8 @@ function defaultCaption(album, photo) {
     if (!opts.length) opts = CAP.throwback.filter(t => !t.includes("{event}"));
     return pick(opts).replace("{event}", ev).replace("{date}", niceDate(when));
   }
-  return pick(CAP.club[seasonOf(when)].concat(CAP.club.any));
+  const lines = CAP.club[seasonOf(when)].concat(CAP.club.any), freshLines = lines.filter(l => !used.has(l));
+  const line = pick(freshLines.length ? freshLines : lines); used.set(line, Infinity); return line;
 }
 const dayOfYear = (y, m, d) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 864e5) + 1;
 function seasonalPick(pool, need) {
@@ -365,9 +384,10 @@ async function fill(n) {
     const pool = [];
     for (const a of manifest) for (const p of a.photos) if (!used.has(p.id)) pool.push([a, p]);
     const freshPool = pool.filter(([, p]) => !resting.has(p.id));
+    const inUse = quoteUse(all.concat(fresh));
     for (const [a, p] of seasonalPick(freshPool.length >= n ? freshPool : pool, n)) {
       const meta = { photo_id: p.id, url: p.url, album_id: a.id, album_title: a.title, date: p.date || a.date };
-      fresh.push(await gh("POST", "/issues", { title: ("📸 " + a.title).slice(0, 200), body: issueBody(meta, defaultCaption(a, p)), labels: ["candidate"] }));
+      fresh.push(await gh("POST", "/issues", { title: ("📸 " + a.title).slice(0, 200), body: issueBody(meta, defaultCaption(a, p, inUse)), labels: ["candidate"] }));
     }
   } catch (e) {
     // Fall back to asking the bot (about a minute) if this key can't read the photo list.
