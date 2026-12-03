@@ -88,7 +88,7 @@ a{color:var(--track)}
 <body>
 <header class="band"><div class="wrap">
   <div><h1>TMIRCE photo review</h1><p class="sub">Pick the archive photos that go to @tmirce.upstate.</p></div>
-  <div class="clockbox" id="clockbox"><small>Next post</small><div class="clock" id="clock">Wednesday, 6:00 PM ET</div><small id="countdown">&nbsp;</small></div>
+  <div class="clockbox" id="clockbox"><small>Next post</small><div class="clock" id="clock">&nbsp;</div><small id="countdown">&nbsp;</small></div>
 </div></header>
 
 <main>
@@ -118,7 +118,7 @@ a{color:var(--track)}
 
     <section class="band" style="padding-top:0"><div class="wrap">
       <h2>Posting queue</h2>
-      <p class="lead">One photo posts every Wednesday at 6:00 PM Eastern, top of the list first.</p>
+      <p class="lead">One photo posts every Sunday at 2:00 PM and every Wednesday at 6:00 PM Eastern, top of the list first.</p>
       <ul class="q" id="queue"></ul>
     </div></section>
 
@@ -176,7 +176,8 @@ const capOf = i => { const m = /<!-- caption-start -->\n([\s\S]*?)\n<!-- caption
 const labels = i => i.labels.map(l => l.name);
 const takenOn = iso => { if (!iso) return ""; const [y, m, d] = iso.slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
 
-/* ---------- schedule: Wednesdays 6:00 PM America/New_York ---------- */
+/* ---------- schedule: Sundays 2:00 PM and Wednesdays 6:00 PM, America/New_York ---------- */
+const SLOTS = [{ wd: 0, h: 14 }, { wd: 3, h: 18 }];   // keep in sync with due_now() in scripts/bot.py
 function etParts(d) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23", weekday: "short" }).formatToParts(d).map(x => [x.type, x.value]));
   return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour, min: +p.minute, wd: ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].indexOf(p.weekday) };
@@ -186,13 +187,20 @@ function etToDate(y, m, d, h) { // find the UTC instant that is h:00 on y-m-d in
   return new Date(Date.UTC(y, m - 1, d, h + 5));
 }
 function nextSlots(n) {
-  const now = new Date(), p = etParts(now);
-  let add = (3 - p.wd + 7) % 7;
+  const now = new Date(), p = etParts(now), out = [];
   const postedToday = lastPostedET && lastPostedET.y === p.y && lastPostedET.m === p.m && lastPostedET.d === p.d;
-  if (add === 0 && (p.h >= 18 && postedToday || p.h >= 21)) add = 7;
-  const base = new Date(Date.UTC(p.y, p.m - 1, p.d + add));
-  return Array.from({ length: n }, (_, k) => { const b = new Date(base.getTime() + k * 7 * 864e5); return etToDate(b.getUTCFullYear(), b.getUTCMonth() + 1, b.getUTCDate(), 18); });
+  for (let k = 0; out.length < n && k < 400; k++) {
+    const day = new Date(Date.UTC(p.y, p.m - 1, p.d + k)), wd = day.getUTCDay();
+    for (const s of SLOTS) {
+      if (s.wd !== wd) continue;
+      // Today's slot counts until it has posted (or 3 hours have passed with nothing approved).
+      if (k === 0 && (p.h >= s.h && postedToday || p.h >= s.h + 3)) continue;
+      out.push(etToDate(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), s.h));
+    }
+  }
+  return out.slice(0, n);
 }
+const fmtTime = t => t.toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }) + " ET";
 const fmtDay = t => t.toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "short", month: "numeric", day: "numeric" });
 function countdown(t) {
   const ms = t - Date.now(); if (ms <= 0) return "posting now (can run a few minutes late)";
@@ -202,7 +210,7 @@ function countdown(t) {
 function paintClock() {
   const [t] = nextSlots(1);
   const day = t.toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "numeric", day: "numeric", year: "numeric" });
-  $("clock").innerHTML = "<span>" + esc(day) + "</span> <span>· 6:00 PM ET</span>";
+  $("clock").innerHTML = "<span>" + esc(day) + "</span> <span>· " + esc(fmtTime(t)) + "</span>";
   $("countdown").textContent = queue.length ? countdown(t) + " · " + queue[0].title.replace(/^📸\s*/, "") : countdown(t) + " · nothing approved yet";
 }
 
@@ -224,7 +232,7 @@ function renderReview() {
 function renderQueue() {
   const slots = nextSlots(Math.max(queue.length, 1));
   $("queue").innerHTML = queue.length ? queue.map((i, k) => { const m = metaOf(i); return `
-    <li data-n="${i.number}"><div class="when">${esc(fmtDay(slots[k]))}<small>6:00 PM ET</small></div>
+    <li data-n="${i.number}"><div class="when">${esc(fmtDay(slots[k]))}<small>${esc(fmtTime(slots[k]))}</small></div>
     <img loading="lazy" src="${esc(m.url)}" alt="View full size" data-a="view">
     <div class="tt"><div class="t">${esc(m.album_title)}</div><div class="c">${esc(capOf(i))}</div></div>
     <div class="rm"><button data-a="view">View</button> <button data-a="editcap">Edit caption</button> <button data-a="unapprove">Remove from queue</button></div></li>`; }).join("")
@@ -385,7 +393,7 @@ $("review").addEventListener("click", e => { const b = e.target.closest("button[
 $("queue").addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b) act(+b.closest("[data-n]").dataset.n, b.dataset.a, b); });
 function showView(issue) {
   const m = metaOf(issue), k = queue.findIndex(i => i.number === issue.number), slots = nextSlots(Math.max(queue.length, 1));
-  $("vwhen").textContent = k >= 0 ? "Posts " + fmtDay(slots[k]) + " at 6:00 PM ET" : m.album_title;
+  $("vwhen").textContent = k >= 0 ? "Posts " + fmtDay(slots[k]) + " at " + fmtTime(slots[k]) : m.album_title;
   $("vcap").textContent = capOf(issue);
   $("vtags").textContent = $("tags").textContent && $("tags").textContent !== "…" ? $("tags").textContent : DEFAULT_TAGS;
   const img = $("vimg"), frame = $("vframe");
