@@ -275,12 +275,41 @@ const inviteCode = () => (location.hash.match(/^#invite\.([\w-]+\.[\w-]+\.[\w-]+
 /* ---------- picking new photos right here (same format the bot uses) ---------- */
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const niceDate = iso => { if (!iso) return ""; const [y, m, d] = iso.slice(0, 10).split("-").map(Number); return MONTHS[m - 1] + " " + d + ", " + y; };
+/* Captions come from data/captions.json in the private repo - the same file the bot uses. */
+let CAP = null;
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+// An event album's date is the workout's date; the catch-all group album uses each photo's own date.
+const workoutDate = (a, p) => a.title.trim().toLowerCase() === "meetup group photo album" ? (p.date || a.date || "") : (a.date || p.date || "");
+const seasonOf = iso => ({ 12: "winter", 1: "winter", 2: "winter", 3: "spring", 4: "spring", 5: "spring", 6: "summer", 7: "summer", 8: "summer" })[+iso.slice(5, 7)] || "fall";
 function defaultCaption(album, photo) {
   const title = album.title.trim();
-  const when = /\b(19|20)\d\d\b/.test(title) ? "" : " (" + niceDate(photo.date || album.date) + ")";
-  const lines = ["From the TMIRCE archive 📸 " + title + when];
-  if (photo.caption) lines.push(photo.caption.trim());
-  return lines.join("\n");
+  for (const r of CAP.rules) if (new RegExp(r.album_title_matches, "i").test(title)) return r.caption;
+  const kind = pick(CAP.other_kinds), when = workoutDate(album, photo);
+  if (kind === "quote") { const q = pick(CAP.quotes); return "“" + q.text + "” — " + q.by + " " + q.emoji; }
+  if (kind === "throwback") {
+    const ev = title.replace(/\s*\([A-Z][a-z]{2} \d{1,2}, \d{4}\)\s*$/, "").trim();
+    const hasEv = ev && ev.toLowerCase() !== "meetup group photo album";
+    let opts = CAP.throwback.filter(t => t.includes("{event}") === !!hasEv);
+    if (!opts.length) opts = CAP.throwback.filter(t => !t.includes("{event}"));
+    return pick(opts).replace("{event}", ev).replace("{date}", niceDate(when));
+  }
+  return pick(CAP.club[seasonOf(when)].concat(CAP.club.any));
+}
+const dayOfYear = (y, m, d) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 864e5) + 1;
+function seasonalPick(pool, need) {
+  const t = etParts(new Date()), todayUTC = Date.UTC(t.y, t.m - 1, t.d), tDoy = dayOfYear(t.y, t.m, t.d);
+  const info = x => { const w = workoutDate(x[0], x[1]); if (!w) return null; const [y, m, d] = w.slice(0, 10).split("-").map(Number);
+    const g = Math.abs(dayOfYear(y, m, d) - tDoy); return { age: (todayUTC - Date.UTC(y, m - 1, d)) / 864e5, gap: Math.min(g, 365 - g) }; };
+  const old = pool.map(x => [x, info(x)]).filter(([, i]) => i && i.age >= CAP.min_photo_age_days);
+  const chosen = new Set(), out = [];
+  for (const w of CAP.season_window_days) {
+    const near = old.filter(([x, i]) => i.gap <= w && !chosen.has(x)).map(([x]) => x);
+    while (near.length && out.length < need) { const x = near.splice(Math.floor(Math.random() * near.length), 1)[0]; chosen.add(x); out.push(x); }
+    if (out.length >= need) return out;
+  }
+  const rest = pool.filter(x => !chosen.has(x));
+  while (rest.length && out.length < need) out.push(rest.splice(Math.floor(Math.random() * rest.length), 1)[0]);
+  return out;
 }
 function issueBody(meta, caption) {
   return "<!-- tmirce-bot\n" + JSON.stringify(meta) + "\n-->\n<img src=\"" + meta.url + "\" width=\"480\">\n\n**Album:** " + meta.album_title +
@@ -295,11 +324,15 @@ async function fill(n) {
   if (n <= 0 || filling) return; filling = true;
   try {
     if (!manifest) manifest = JSON.parse(await gh("GET", "/contents/data/meetup_photos_manifest.json", null, "application/vnd.github.raw+json")).albums;
-    const used = new Set((await allCandidates()).filter(i => !labels(i).includes("returned")).map(i => metaOf(i).photo_id));
+    if (!CAP) CAP = JSON.parse(await gh("GET", "/contents/data/captions.json", null, "application/vnd.github.raw+json"));
+    const all = await allCandidates();
+    const used = new Set(all.filter(i => !labels(i).includes("returned")).map(i => metaOf(i).photo_id));
+    // Photos rejected "for now" rest for 60 days before they can come back (unless nothing else is left).
+    const resting = new Set(all.filter(i => labels(i).includes("returned") && i.closed_at && Date.now() - new Date(i.closed_at) < 60 * 864e5).map(i => metaOf(i).photo_id));
     const pool = [];
     for (const a of manifest) for (const p of a.photos) if (!used.has(p.id)) pool.push([a, p]);
-    for (let k = 0; k < n && pool.length; k++) {
-      const [a, p] = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+    const freshPool = pool.filter(([, p]) => !resting.has(p.id));
+    for (const [a, p] of seasonalPick(freshPool.length >= n ? freshPool : pool, n)) {
       const meta = { photo_id: p.id, url: p.url, album_id: a.id, album_title: a.title, date: p.date || a.date };
       fresh.push(await gh("POST", "/issues", { title: ("📸 " + a.title).slice(0, 200), body: issueBody(meta, defaultCaption(a, p)), labels: ["candidate"] }));
     }
