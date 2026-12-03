@@ -60,14 +60,14 @@ button:disabled{opacity:.5;cursor:wait}
 .grip{display:flex;align-items:center;justify-content:center;width:28px;min-height:44px;cursor:grab;color:var(--mute);font-size:20px;letter-spacing:-3px;touch-action:none;user-select:none;-webkit-user-select:none;border-radius:8px}
 .grip:hover{background:var(--line)}.grip:active{cursor:grabbing}
 .nodrag .grip{display:none}
-.q.nodrag li{grid-template-columns:96px 88px minmax(0,1fr) auto}
+.q.nodrag li{grid-template-columns:128px 176px minmax(0,1fr) auto}
 .q li.ghost{opacity:.35}.q li.chosen{background:var(--card);box-shadow:0 8px 24px rgba(0,0,0,.18);border-radius:12px}
-.q li{display:grid;grid-template-columns:28px 96px 88px minmax(0,1fr) auto;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
-.q .when{font:700 18px/1.15 "Barlow Condensed",sans-serif}
-.q .when small{display:block;font:500 13px Barlow,sans-serif;color:var(--mute)}
-.q img{width:88px;height:88px;object-fit:cover;border-radius:8px;background:var(--line)}
-.q .t{font-weight:600;line-height:1.25}
-.q .c{color:var(--mute);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.q li{display:grid;grid-template-columns:28px 128px 176px minmax(0,1fr) auto;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.q .when{font:700 22px/1.15 "Barlow Condensed",sans-serif;white-space:nowrap}
+.q .when small{display:block;font:500 15px Barlow,sans-serif;color:var(--mute)}
+.q img{width:176px;height:176px;object-fit:cover;border-radius:8px;background:var(--line)}
+.q .t{font-weight:600;font-size:19px;line-height:1.25}
+.q .c{color:var(--mute);font-size:16px;line-height:1.4;margin-top:4px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3}
 .empty{padding:22px;border:2px dashed var(--line);border-radius:14px;color:var(--mute);text-align:center}
 .warn{background:color-mix(in srgb,var(--warn) 14%,var(--card));border:1px solid color-mix(in srgb,var(--warn) 40%,transparent);border-radius:12px;padding:12px 14px;margin-bottom:16px}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:opacity .2s;pointer-events:none;max-width:92vw}
@@ -95,7 +95,7 @@ textarea{min-height:150px;resize:vertical}
 a{color:var(--track)}
 .foot{color:var(--mute);font-size:14px}
 .foot button{min-height:36px;font-size:14px}
-@media(max-width:600px){.q li{grid-template-columns:28px 76px minmax(0,1fr);grid-template-areas:"grip img when" "grip img t" "btn btn btn"}.q .grip{grid-area:grip}.q img{grid-area:img;width:76px;height:76px}.q .when{grid-area:when}.q .tt{grid-area:t}.q .rm{grid-area:btn}.q.nodrag li{grid-template-columns:76px minmax(0,1fr);grid-template-areas:"img when" "img t" "btn btn"}.q li>.rm button{flex:1}}
+@media(max-width:600px){.q li{grid-template-columns:28px 120px minmax(0,1fr);grid-template-areas:"grip img when" "grip img t" "btn btn btn"}.q .grip{grid-area:grip}.q img{grid-area:img;width:120px;height:120px}.q .when{grid-area:when}.q .tt{grid-area:t}.q .rm{grid-area:btn}.q.nodrag li{grid-template-columns:120px minmax(0,1fr);grid-template-areas:"img when" "img t" "btn btn"}.q li>.rm button{flex:1}}
 @media(prefers-reduced-motion:reduce){.toast{transition:none}}
 </style>
 </head>
