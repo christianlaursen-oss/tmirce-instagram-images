@@ -32,6 +32,8 @@ header .logo{display:block;width:min(340px,78vw);height:auto;margin:0 0 10px}
 .clock span{white-space:nowrap}
 h2{font-size:28px;margin:0 0 4px}
 .lead{color:var(--mute);margin:0 0 18px}
+.pickfrom{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:-6px 0 20px;font-weight:600}
+.pickfrom select{font:16px/1.3 Barlow,sans-serif;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--card);color:var(--ink);max-width:100%}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:18px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
 .ph{aspect-ratio:4/5;background:var(--line);display:block;width:100%;object-fit:contain}
@@ -117,7 +119,14 @@ a{color:var(--track)}
   <div id="app" hidden>
     <section class="band"><div class="wrap">
       <h2>Photos to review</h2>
-      <p class="lead">New random photos appear here automatically. Each one you approve joins the posting queue.</p>
+      <p class="lead">New photos appear here automatically. Each one you approve joins the posting queue.</p>
+      <label class="pickfrom">Suggest photos from:
+        <select id="mode">
+          <option value="now">This time of year</option>
+          <option value="queue_end" selected>End of posting queue time of year</option>
+          <option value="random">Random</option>
+        </select>
+      </label>
       <div id="alerts"></div>
       <div class="grid" id="review"></div>
     </div></section>
@@ -165,6 +174,7 @@ const DEFAULT_TAGS = "#TMIRCE #TMIRCEUPSTATE #exercise #fitness #Albany #social 
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let token = ""; try { token = localStorage.getItem(KEY) || ""; } catch (e) {}
+let mode = "queue_end", settingsIssue = null;
 let fresh = [], gone = new Set(), ov = {}, pending = [], queue = [], editing = null, editMode = "caption", lastPostedET = null, queueSize = 6, manifest = null, filling = false;
 
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 3200); }
@@ -277,12 +287,37 @@ async function load(noFill) {
     $("alerts").innerHTML = alerts.map(a => `<div class="warn"><b>${esc(a.title)}</b>. <a href="${esc(a.html_url)}">Details</a></div>`).join("");
     gh("GET", "/actions/variables/HASHTAGS").then(v => $("tags").textContent = v.value).catch(() => $("tags").textContent = DEFAULT_TAGS);
     try { queueSize = parseInt((await gh("GET", "/actions/variables/QUEUE_SIZE")).value, 10) || 6; } catch (e) { queueSize = 6; }
+    await loadSettings();
     if (!noFill && pending.length < queueSize && !filling) { await fill(queueSize - pending.length); return load(true); }
   } catch (e) {
     if (e.auth) { showSetup("That key didn't work. It may have expired or been mistyped."); return; }
     toast("Couldn't reach GitHub. Try Refresh.");
   }
 }
+/* ---------- "Suggest photos from" setting: kept in a small settings issue so every device and the bot share it ---------- */
+const SET_RE = /<!-- tmirce-settings\n([\s\S]*?)\n-->/;
+const MODES = { now: "this time of year", queue_end: "the time of year at the end of the posting queue", random: "anywhere in the archive" };
+async function loadSettings() {
+  try {
+    if (!settingsIssue) settingsIssue = (await gh("GET", "/issues?labels=bot-settings&state=open&per_page=1"))[0] || null;
+    const m = settingsIssue && SET_RE.exec(settingsIssue.body || "");
+    const v = m ? JSON.parse(m[1]).suggest_from : null;
+    if (v && MODES[v]) mode = v;
+  } catch (e) {}
+  $("mode").value = mode;
+}
+$("mode").addEventListener("change", async e => {
+  const prev = mode; mode = e.target.value;
+  const body = "<!-- tmirce-settings\n" + JSON.stringify({ suggest_from: mode }) + "\n-->\nSettings for the TMIRCE photo bot, changed from the review page. Keep this issue open.\n";
+  try {
+    if (settingsIssue) { await gh("PATCH", `/issues/${settingsIssue.number}`, { body }); settingsIssue.body = body; }
+    else {
+      await gh("POST", "/labels", { name: "bot-settings", color: "777777", description: "Review page settings" }).catch(() => {});
+      settingsIssue = await gh("POST", "/issues", { title: "⚙️ Review page settings", body, labels: ["bot-settings"] });
+    }
+    toast("Saved. New suggestions will come from " + MODES[mode] + ".");
+  } catch (err) { mode = prev; $("mode").value = prev; toast("Couldn't save that setting. Try again."); }
+});
 function showSetup(msg) { $("app").hidden = true; $("joinbox").hidden = true; $("setup").hidden = false; $("keyerr").textContent = msg || ""; }
 function showJoin() { $("app").hidden = true; $("setup").hidden = true; $("joinbox").hidden = false; }
 
@@ -348,8 +383,18 @@ function defaultCaption(album, photo, used = new Map()) {
   const line = pick(freshLines.length ? freshLines : lines); used.set(line, Infinity); return line;
 }
 const dayOfYear = (y, m, d) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 864e5) + 1;
-function seasonalPick(pool, need) {
-  const t = etParts(new Date()), todayUTC = Date.UTC(t.y, t.m - 1, t.d), tDoy = dayOfYear(t.y, t.m, t.d);
+// Each new photo is matched to the time of year of the slot it will post in (after everything queued and waiting).
+function seasonalPick(pool, need, targets = []) {
+  const out = [], left = pool.slice();
+  for (let k = 0; k < need && left.length; k++) {
+    const x = seasonalPick1(left, targets[k] || new Date()); if (!x) break;
+    out.push(x); left.splice(left.indexOf(x), 1);
+  }
+  return out;
+}
+function randomPick(pool, n) { const left = pool.slice(), out = []; while (left.length && out.length < n) out.push(left.splice(Math.floor(Math.random() * left.length), 1)[0]); return out; }
+function seasonalPick1(pool, target) {
+  const need = 1, t = etParts(new Date()), todayUTC = Date.UTC(t.y, t.m - 1, t.d), g0 = etParts(target), tDoy = dayOfYear(g0.y, g0.m, g0.d);
   const info = x => { const w = workoutDate(x[0], x[1]); if (!w) return null; const [y, m, d] = w.slice(0, 10).split("-").map(Number);
     const g = Math.abs(dayOfYear(y, m, d) - tDoy); return { age: (todayUTC - Date.UTC(y, m - 1, d)) / 864e5, gap: Math.min(g, 365 - g) }; };
   const old = pool.map(x => [x, info(x)]).filter(([, i]) => i && i.age >= CAP.min_photo_age_days);
@@ -357,11 +402,11 @@ function seasonalPick(pool, need) {
   for (const w of CAP.season_window_days) {
     const near = old.filter(([x, i]) => i.gap <= w && !chosen.has(x)).map(([x]) => x);
     while (near.length && out.length < need) { const x = near.splice(Math.floor(Math.random() * near.length), 1)[0]; chosen.add(x); out.push(x); }
-    if (out.length >= need) return out;
+    if (out.length >= need) return out[0];
   }
   const rest = pool.filter(x => !chosen.has(x));
   while (rest.length && out.length < need) out.push(rest.splice(Math.floor(Math.random() * rest.length), 1)[0]);
-  return out;
+  return out[0];
 }
 function issueBody(meta, caption) {
   return "<!-- tmirce-bot\n" + JSON.stringify(meta) + "\n-->\n<img src=\"" + meta.url + "\" width=\"480\">\n\n**Album:** " + meta.album_title +
@@ -385,7 +430,11 @@ async function fill(n) {
     for (const a of manifest) for (const p of a.photos) if (!used.has(p.id)) pool.push([a, p]);
     const freshPool = pool.filter(([, p]) => !resting.has(p.id));
     const inUse = quoteUse(all.concat(fresh));
-    for (const [a, p] of seasonalPick(freshPool.length >= n ? freshPool : pool, n)) {
+    const ahead = new Set(all.concat(fresh).filter(i => i && i.state === "open" && !gone.has(i.number)).map(i => i.number)).size;
+    const src = freshPool.length >= n ? freshPool : pool;
+    const picks = mode === "random" ? randomPick(src, n)
+      : seasonalPick(src, n, mode === "now" ? [] : nextSlots(ahead + n).slice(ahead));
+    for (const [a, p] of picks) {
       const meta = { photo_id: p.id, url: p.url, album_id: a.id, album_title: a.title, date: p.date || a.date };
       fresh.push(await gh("POST", "/issues", { title: ("📸 " + a.title).slice(0, 200), body: issueBody(meta, defaultCaption(a, p, inUse)), labels: ["candidate"] }));
     }
