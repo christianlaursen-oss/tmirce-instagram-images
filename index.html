@@ -48,7 +48,12 @@ button:disabled{opacity:.5;cursor:wait}
 .full{grid-column:1/-1}
 .q{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 .rm{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.q li{display:grid;grid-template-columns:96px 64px minmax(0,1fr) auto;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.grip{display:flex;align-items:center;justify-content:center;width:28px;min-height:44px;cursor:grab;color:var(--mute);font-size:20px;letter-spacing:-3px;touch-action:none;user-select:none;-webkit-user-select:none;border-radius:8px}
+.grip:hover{background:var(--line)}.grip:active{cursor:grabbing}
+.nodrag .grip{display:none}
+.q.nodrag li{grid-template-columns:96px 64px minmax(0,1fr) auto}
+.q li.ghost{opacity:.35}.q li.chosen{background:var(--card);box-shadow:0 8px 24px rgba(0,0,0,.18);border-radius:12px}
+.q li{display:grid;grid-template-columns:28px 96px 64px minmax(0,1fr) auto;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
 .q .when{font:700 18px/1.15 "Barlow Condensed",sans-serif}
 .q .when small{display:block;font:500 13px Barlow,sans-serif;color:var(--mute)}
 .q img{width:64px;height:64px;object-fit:cover;border-radius:8px;background:var(--line)}
@@ -81,7 +86,7 @@ textarea{min-height:150px;resize:vertical}
 a{color:var(--track)}
 .foot{color:var(--mute);font-size:14px}
 .foot button{min-height:36px;font-size:14px}
-@media(max-width:600px){.q li{grid-template-columns:56px minmax(0,1fr);grid-template-areas:"img when" "img t" "btn btn"}.q img{grid-area:img;width:56px;height:56px}.q .when{grid-area:when}.q .tt{grid-area:t}.q .rm{grid-area:btn}.q li>.rm button{flex:1}}
+@media(max-width:600px){.q li{grid-template-columns:28px 56px minmax(0,1fr);grid-template-areas:"grip img when" "grip img t" "btn btn btn"}.q .grip{grid-area:grip}.q img{grid-area:img;width:56px;height:56px}.q .when{grid-area:when}.q .tt{grid-area:t}.q .rm{grid-area:btn}.q.nodrag li{grid-template-columns:56px minmax(0,1fr);grid-template-areas:"img when" "img t" "btn btn"}.q li>.rm button{flex:1}}
 @media(prefers-reduced-motion:reduce){.toast{transition:none}}
 </style>
 </head>
@@ -118,7 +123,7 @@ a{color:var(--track)}
 
     <section class="band" style="padding-top:0"><div class="wrap">
       <h2>Posting queue</h2>
-      <p class="lead">One photo posts every Sunday at 2:00 PM and every Wednesday at 6:00 PM Eastern, top of the list first.</p>
+      <p class="lead">One photo posts every Sunday at 2:00 PM and every Wednesday at 6:00 PM Eastern, top of the list first. Drag ⋮⋮ to change the order.</p>
       <ul class="q" id="queue"></ul>
     </div></section>
 
@@ -150,6 +155,7 @@ a{color:var(--track)}
   <p class="vcap" id="vcap"></p><p class="vtags" id="vtags"></p></div></dialog>
 <div class="toast" id="toast" role="status"></div>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.6/Sortable.min.js"></script>
 <script>
 {
 const OWNER = "christianlaursen-oss", REPO = "tmirce-instagram", API = "https://api.github.com/repos/" + OWNER + "/" + REPO;
@@ -172,6 +178,9 @@ async function gh(method, path, body, accept) {
 }
 
 const metaOf = i => { const m = /<!-- tmirce-bot\n([\s\S]*?)\n-->/.exec(i.body || ""); try { return m ? JSON.parse(m[1]) : {}; } catch (e) { return {}; } };
+const qkey = i => { const o = metaOf(i).order; return typeof o === "number" ? o : i.number; };
+const withMeta = (body, changes) => body.replace(/<!-- tmirce-bot\n([\s\S]*?)\n-->/, (_, j) => { let m = {}; try { m = JSON.parse(j); } catch (e) {} return "<!-- tmirce-bot\n" + JSON.stringify({ ...m, ...changes }) + "\n-->"; });
+const endKey = n => { const ks = queue.filter(i => i.number !== n).map(qkey); return ks.length ? Math.max(...ks) + 1 : n; };
 const capOf = i => { const m = /<!-- caption-start -->\n([\s\S]*?)\n<!-- caption-end -->/.exec(i.body || ""); return m ? m[1].trim() : ""; };
 const labels = i => i.labels.map(l => l.name);
 const takenOn = iso => { if (!iso) return ""; const [y, m, d] = iso.slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
@@ -232,7 +241,7 @@ function renderReview() {
 function renderQueue() {
   const slots = nextSlots(Math.max(queue.length, 1));
   $("queue").innerHTML = queue.length ? queue.map((i, k) => { const m = metaOf(i); return `
-    <li data-n="${i.number}"><div class="when">${esc(fmtDay(slots[k]))}<small>${esc(fmtTime(slots[k]))}</small></div>
+    <li data-n="${i.number}"><span class="grip" aria-label="Drag to change the order" title="Drag to change the order">⋮⋮</span><div class="when">${esc(fmtDay(slots[k]))}<small>${esc(fmtTime(slots[k]))}</small></div>
     <img loading="lazy" src="${esc(m.url)}" alt="View full size" data-a="view">
     <div class="tt"><div class="t">${esc(m.album_title)}</div><div class="c">${esc(capOf(i))}</div></div>
     <div class="rm"><button data-a="view">View</button> <button data-a="editcap">Edit caption</button> <button data-a="unapprove">Remove from queue</button></div></li>`; }).join("")
@@ -258,7 +267,7 @@ async function load(noFill) {
     for (const i of open) { const o = ov[i.number]; if (o && Date.now() - o.t < 120000) { if (o.body) i.body = o.body; if ("approved" in o) { i.labels = i.labels.filter(l => l.name !== "approved"); if (o.approved) i.labels.push({ name: "approved" }); } } }
     open.sort((a, b) => a.number - b.number);
     pending = open.filter(i => !labels(i).includes("approved"));
-    queue = open.filter(i => labels(i).includes("approved"));
+    queue = open.filter(i => labels(i).includes("approved")).sort((a, b) => qkey(a) - qkey(b));
     posted.sort((a, b) => new Date(b.closed_at) - new Date(a.closed_at));
     lastPostedET = posted[0] ? etParts(new Date(posted[0].closed_at)) : null;
     $("setup").hidden = true; $("joinbox").hidden = true; $("app").hidden = false;
@@ -376,7 +385,12 @@ async function act(n, a, btn) {
   }
   const card = btn.closest("[data-n]"); card.querySelectorAll("button").forEach(b => b.disabled = true);
   try {
-    if (a === "approve") { await gh("POST", `/issues/${n}/labels`, { labels: ["approved"] }); ov[n] = { ...ov[n], t: Date.now(), approved: true }; toast("Approved. It's in the posting queue."); }
+    if (a === "approve") {
+      const body = withMeta(issue.body, { order: endKey(n) });
+      await gh("PATCH", `/issues/${n}`, { body });
+      await gh("POST", `/issues/${n}/labels`, { labels: ["approved"] });
+      ov[n] = { ...ov[n], t: Date.now(), body, approved: true }; toast("Approved. It's at the end of the posting queue.");
+    }
     if (a === "unapprove") { await gh("DELETE", `/issues/${n}/labels/approved`); ov[n] = { ...ov[n], t: Date.now(), approved: false }; toast("Removed from the queue. It's back in review."); }
     if (a === "later" || a === "never") {
       await gh("POST", `/issues/${n}/labels`, { labels: [a === "later" ? "returned" : "skipped"] });
@@ -404,13 +418,30 @@ function showView(issue) {
   $("vbg").style.backgroundImage = "url(\"" + String(m.url).replace(/["\\]/g, "") + "\")";
   $("viewdlg").showModal();
 }
+/* ---------- drag to reorder the posting queue ---------- */
+async function moved(from, to) {
+  if (from === to || from == null || to == null) return;
+  const it = queue.splice(from, 1)[0]; queue.splice(to, 0, it);
+  const prev = queue[to - 1], next = queue[to + 1];
+  const key = prev && next ? (qkey(prev) + qkey(next)) / 2 : prev ? qkey(prev) + 1 : next ? qkey(next) - 1 : it.number;
+  const body = withMeta(it.body, { order: key });
+  it.body = body; ov[it.number] = { ...ov[it.number], t: Date.now(), body };
+  renderQueue(); paintClock();
+  try { await gh("PATCH", `/issues/${it.number}`, { body }); toast("Moved. It now posts " + fmtDay(nextSlots(to + 1)[to]) + " at " + fmtTime(nextSlots(to + 1)[to]) + "."); }
+  catch (e) { toast("Couldn't save the new order. Reloading."); delete ov[it.number]; load(); }
+}
+if (window.Sortable) {
+  Sortable.create($("queue"), { handle: ".grip", draggable: "li[data-n]", animation: 150, ghostClass: "ghost", chosenClass: "chosen",
+    onEnd: e => moved(e.oldDraggableIndex, e.newDraggableIndex) });
+} else { $("queue").classList.add("nodrag"); }
 $("vclose").addEventListener("click", () => $("viewdlg").close());
 $("viewdlg").addEventListener("click", e => { if (e.target === $("viewdlg")) $("viewdlg").close(); });
 $("capcancel").addEventListener("click", () => $("dlg").close());
 $("capform").addEventListener("submit", async e => {
   e.preventDefault(); const text = $("captext").value.trim(); if (!text || !editing) return;
   const n = editing.number;
-  const body = editing.body.replace(/<!-- caption-start -->\n[\s\S]*?\n<!-- caption-end -->/, "<!-- caption-start -->\n" + text.replace(/\$/g, "$$$$") + "\n<!-- caption-end -->");
+  let body = editing.body.replace(/<!-- caption-start -->\n[\s\S]*?\n<!-- caption-end -->/, "<!-- caption-start -->\n" + text.replace(/\$/g, "$$$$") + "\n<!-- caption-end -->");
+  if (editMode !== "editcap") body = withMeta(body, { order: endKey(n) });
   try {
     await gh("PATCH", `/issues/${n}`, { body });
     ov[n] = { ...ov[n], t: Date.now(), body };
