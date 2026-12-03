@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>TMIRCE Photo Review</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: friendly club tool, quick to use on a phone.
+   IDEA: a running track - lanes, a start line, a schedule like a race card.
+   PICTURE: the photos themselves, big; next-post time as the race clock.
+   COLOUR/TYPE: track brick red, lane white, infield green accent; Barlow Condensed + Barlow.
+   LAYOUT: clock band, review cards, queue list, recently posted. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f1ec,#151311);--card:light-dark(#fff,#211e1b);--ink:light-dark(#1d1a17,#f1ece6);--mute:light-dark(#6b645c,#a99f94);--line:light-dark(#e3ddd4,#36312c);--track:#b8432b;--track2:#9a3420;--green:#2f7d4f;--warn:#a15c00}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.clock{font-family:"Barlow Condensed",Barlow,sans-serif;letter-spacing:.01em}
+.band{padding:clamp(20px,4vw,40px) max(5vw,16px)}
+.wrap{max-width:1100px;margin:0 auto}
+header{background:var(--track);color:#fff;border-bottom:18px solid var(--track2);box-shadow:inset 0 -6px 0 rgba(255,255,255,.7)}
+header::after{content:"";display:block}
+header .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:end;justify-content:space-between}
+h1{font-size:clamp(28px,5vw,40px);line-height:1.05;margin:0}
+.sub{opacity:.9;margin:4px 0 0}
+.clockbox{background:rgba(0,0,0,.28);border-radius:14px;padding:12px 18px}
+.clockbox small{display:block;font-size:13px;opacity:.9}
+.clock{font-size:clamp(26px,4.4vw,36px);line-height:1.1}
+.clock span{white-space:nowrap}
+h2{font-size:28px;margin:0 0 4px}
+.lead{color:var(--mute);margin:0 0 18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
+.ph{aspect-ratio:4/5;background:var(--line);display:block;width:100%;object-fit:contain}
+.meta{padding:14px 16px 4px}
+.meta b{display:block;font-size:17px;line-height:1.25}
+.meta span{color:var(--mute);font-size:14px}
+.cap{margin:10px 16px 0;padding:10px 12px;border-radius:10px;background:var(--bg);font-size:15px;white-space:pre-wrap}
+.cap i{display:block;color:var(--mute);font-style:normal;font-size:13px;margin-top:6px}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:14px 16px 16px;margin-top:auto}
+button{font:600 15px/1.2 Barlow,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 10px;cursor:pointer}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--green);outline-offset:2px}
+button:disabled{opacity:.5;cursor:wait}
+.ok{background:var(--green);border-color:var(--green);color:#fff}
+.no{color:var(--track);border-color:color-mix(in srgb,var(--track) 45%,transparent)}
+.full{grid-column:1/-1}
+.q{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.q li{display:grid;grid-template-columns:96px 64px minmax(0,1fr) auto;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.q .when{font:700 18px/1.15 "Barlow Condensed",sans-serif}
+.q .when small{display:block;font:500 13px Barlow,sans-serif;color:var(--mute)}
+.q img{width:64px;height:64px;object-fit:cover;border-radius:8px;background:var(--line)}
+.q .t{font-weight:600;line-height:1.25}
+.q .c{color:var(--mute);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.empty{padding:22px;border:2px dashed var(--line);border-radius:14px;color:var(--mute);text-align:center}
+.warn{background:color-mix(in srgb,var(--warn) 14%,var(--card));border:1px solid color-mix(in srgb,var(--warn) 40%,transparent);border-radius:12px;padding:12px 14px;margin-bottom:16px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:opacity .2s;pointer-events:none;max-width:92vw}
+.toast.on{opacity:1}
+dialog{border:0;border-radius:16px;padding:0;width:min(560px,94vw);background:var(--card);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+.dlg{padding:20px}
+textarea,input{width:100%;font:16px/1.45 Barlow,sans-serif;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg);color:var(--ink)}
+textarea{min-height:150px;resize:vertical}
+.row{display:flex;gap:10px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
+.setup{max-width:560px}
+.setup ol{padding-left:20px}
+a{color:var(--track)}
+.foot{color:var(--mute);font-size:14px}
+.foot button{min-height:36px;font-size:14px}
+@media(max-width:600px){.q li{grid-template-columns:56px minmax(0,1fr);grid-template-areas:"img when" "img t" "btn btn"}.q img{grid-area:img;width:56px;height:56px}.q .when{grid-area:when}.q .tt{grid-area:t}.q .rm{grid-area:btn}.q li>.rm button{width:100%}}
+@media(prefers-reduced-motion:reduce){.toast{transition:none}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+  <div><h1>TMIRCE photo review</h1><p class="sub">Pick the archive photos that go to @tmirce.upstate.</p></div>
+  <div class="clockbox" id="clockbox"><small>Next post</small><div class="clock" id="clock">Wednesday, 6:00 PM ET</div><small id="countdown">&nbsp;</small></div>
+</div></header>
+
+<main>
+  <section class="band" id="setup" hidden><div class="wrap setup">
+    <h2>Unlock this page</h2>
+    <p class="lead">This page needs the TMIRCE access key once on each phone or computer. It's kept only on this device.</p>
+    <form id="keyform"><input id="key" type="password" autocomplete="off" placeholder="Paste the access key (starts with github_pat_)" aria-label="Access key">
+    <div class="row"><button class="ok" type="submit">Unlock</button></div></form>
+    <p class="foot" id="keyerr"></p>
+  </div></section>
+
+  <div id="app" hidden>
+    <section class="band"><div class="wrap">
+      <h2>Photos to review</h2>
+      <p class="lead">New random photos appear here automatically. Each one you approve joins the posting queue.</p>
+      <div id="alerts"></div>
+      <div class="grid" id="review"></div>
+    </div></section>
+
+    <section class="band" style="padding-top:0"><div class="wrap">
+      <h2>Posting queue</h2>
+      <p class="lead">One photo posts every Wednesday at 6:00 PM Eastern, top of the list first.</p>
+      <ul class="q" id="queue"></ul>
+    </div></section>
+
+    <section class="band" style="padding-top:0"><div class="wrap">
+      <h2>Recently posted</h2>
+      <ul class="q" id="posted"></ul>
+      <p class="foot" style="margin-top:24px">Hashtags added to every post: <span id="tags">…</span><br>
+      <button id="refresh">Refresh</button> <button id="forget">Forget key on this device</button></p>
+    </div></section>
+  </div>
+</main>
+
+<dialog id="dlg"><form class="dlg" method="dialog" id="capform">
+  <h2>Approve with a new caption</h2>
+  <p class="lead" style="margin-bottom:10px">Hashtags are added automatically, so leave them out.</p>
+  <textarea id="captext" aria-label="Caption"></textarea>
+  <div class="row"><button type="button" id="capcancel">Cancel</button><button class="ok" type="submit">Save caption &amp; approve</button></div>
+</form></dialog>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+{
+const OWNER = "christianlaursen-oss", REPO = "tmirce-instagram", API = "https://api.github.com/repos/" + OWNER + "/" + REPO;
+const KEY = "tmirce_review_key";
+const DEFAULT_TAGS = "#TMIRCE #TMIRCEUPSTATE #exercise #fitness #Albany #social #community #runclub #running";
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let token = ""; try { token = localStorage.getItem(KEY) || ""; } catch (e) {}
+let pending = [], queue = [], editing = null, lastPostedET = null;
+
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 3200); }
+
+async function gh(method, path, body) {
+  const r = await fetch(path.startsWith("http") ? path : API + path, {
+    method, headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
+  if (r.status === 401 || r.status === 403 && method === "GET") throw Object.assign(new Error("key"), { auth: true });
+  if (!r.ok) throw new Error(method + " " + path + " → " + r.status);
+  return r.status === 204 ? null : r.json();
+}
+
+const metaOf = i => { const m = /<!-- tmirce-bot\n([\s\S]*?)\n-->/.exec(i.body || ""); try { return m ? JSON.parse(m[1]) : {}; } catch (e) { return {}; } };
+const capOf = i => { const m = /<!-- caption-start -->\n([\s\S]*?)\n<!-- caption-end -->/.exec(i.body || ""); return m ? m[1].trim() : ""; };
+const labels = i => i.labels.map(l => l.name);
+const takenOn = iso => { if (!iso) return ""; const [y, m, d] = iso.slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
+
+/* ---------- schedule: Wednesdays 6:00 PM America/New_York ---------- */
+function etParts(d) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23", weekday: "short" }).formatToParts(d).map(x => [x.type, x.value]));
+  return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour, min: +p.minute, wd: ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].indexOf(p.weekday) };
+}
+function etToDate(y, m, d, h) { // find the UTC instant that is h:00 on y-m-d in New York
+  for (const off of [4, 5]) { const t = new Date(Date.UTC(y, m - 1, d, h + off)); const p = etParts(t); if (p.d === d && p.h === h) return t; }
+  return new Date(Date.UTC(y, m - 1, d, h + 5));
+}
+function nextSlots(n) {
+  const now = new Date(), p = etParts(now);
+  let add = (3 - p.wd + 7) % 7;
+  const postedToday = lastPostedET && lastPostedET.y === p.y && lastPostedET.m === p.m && lastPostedET.d === p.d;
+  if (add === 0 && (p.h >= 18 && postedToday || p.h >= 21)) add = 7;
+  const base = new Date(Date.UTC(p.y, p.m - 1, p.d + add));
+  return Array.from({ length: n }, (_, k) => { const b = new Date(base.getTime() + k * 7 * 864e5); return etToDate(b.getUTCFullYear(), b.getUTCMonth() + 1, b.getUTCDate(), 18); });
+}
+const fmtDay = t => t.toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "short", month: "numeric", day: "numeric" });
+function countdown(t) {
+  const ms = t - Date.now(); if (ms <= 0) return "posting now (can run a few minutes late)";
+  const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4);
+  return "in " + (d ? d + (d > 1 ? " days, " : " day, ") : "") + h + (h === 1 ? " hour" : " hours") + (d ? "" : ", " + m + " min");
+}
+function paintClock() {
+  const [t] = nextSlots(1);
+  const day = t.toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "numeric", day: "numeric", year: "numeric" });
+  $("clock").innerHTML = "<span>" + esc(day) + "</span> <span>· 6:00 PM ET</span>";
+  $("countdown").textContent = queue.length ? countdown(t) + " · " + queue[0].title.replace(/^📸\s*/, "") : countdown(t) + " · nothing approved yet";
+}
+
+/* ---------- rendering ---------- */
+function renderReview() {
+  $("review").innerHTML = pending.length ? pending.map(i => { const m = metaOf(i); return `
+    <article class="card" data-n="${i.number}">
+      <img class="ph" loading="lazy" src="${esc(m.url)}" alt="${esc(m.album_title)}">
+      <div class="meta"><b>${esc(m.album_title)}</b><span>Taken ${esc(takenOn(m.date))}</span></div>
+      <div class="cap">${esc(capOf(i))}<i>+ hashtags</i></div>
+      <div class="btns">
+        <button class="ok" data-a="approve">Approve</button>
+        <button data-a="caption">Approve with new caption</button>
+        <button data-a="later">Reject for now</button>
+        <button class="no" data-a="never">Reject permanently</button>
+      </div></article>`; }).join("")
+    : `<div class="empty">No photos waiting. New ones are on their way, so check back in a minute.</div>`;
+}
+function renderQueue() {
+  const slots = nextSlots(Math.max(queue.length, 1));
+  $("queue").innerHTML = queue.length ? queue.map((i, k) => { const m = metaOf(i); return `
+    <li data-n="${i.number}"><div class="when">${esc(fmtDay(slots[k]))}<small>6:00 PM ET</small></div>
+    <img loading="lazy" src="${esc(m.url)}" alt="">
+    <div class="tt"><div class="t">${esc(m.album_title)}</div><div class="c">${esc(capOf(i))}</div></div>
+    <div class="rm"><button data-a="unapprove">Remove from queue</button></div></li>`; }).join("")
+    : `<li style="display:block"><div class="empty">The queue is empty. Approve a photo above, or nothing will post on ${esc(fmtDay(slots[0]))}.</div></li>`;
+}
+function renderPosted(list) {
+  $("posted").innerHTML = list.length ? list.map(i => { const m = metaOf(i); const when = new Date(i.closed_at); return `
+    <li><div class="when">${esc(when.toLocaleDateString("en-US", { timeZone: "America/New_York", month: "numeric", day: "numeric" }))}<small>posted</small></div>
+    <img loading="lazy" src="${esc(m.url)}" alt=""><div class="tt"><div class="t">${esc(m.album_title)}</div><div class="c">${esc(capOf(i))}</div></div><div></div></li>`; }).join("")
+    : `<li style="display:block"><div class="empty">Nothing posted yet.</div></li>`;
+}
+
+async function load() {
+  try {
+    const [open, posted] = await Promise.all([
+      gh("GET", "/issues?labels=candidate&state=open&per_page=100&sort=created&direction=asc"),
+      gh("GET", "/issues?labels=posted&state=closed&per_page=8&sort=updated&direction=desc")]);
+    pending = open.filter(i => !labels(i).includes("approved"));
+    queue = open.filter(i => labels(i).includes("approved"));
+    posted.sort((a, b) => new Date(b.closed_at) - new Date(a.closed_at));
+    lastPostedET = posted[0] ? etParts(new Date(posted[0].closed_at)) : null;
+    $("setup").hidden = true; $("app").hidden = false;
+    renderReview(); renderQueue(); renderPosted(posted); paintClock();
+    const alerts = await gh("GET", "/issues?labels=bot-alert&state=open&per_page=5").catch(() => []);
+    $("alerts").innerHTML = alerts.map(a => `<div class="warn"><b>${esc(a.title)}</b>. <a href="${esc(a.html_url)}">Details</a></div>`).join("");
+    gh("GET", "/actions/variables/HASHTAGS").then(v => $("tags").textContent = v.value).catch(() => $("tags").textContent = DEFAULT_TAGS);
+  } catch (e) {
+    if (e.auth) { showSetup("That key didn't work. It may have expired or been mistyped."); return; }
+    toast("Couldn't reach GitHub. Try Refresh.");
+  }
+}
+function showSetup(msg) { $("app").hidden = true; $("setup").hidden = false; $("keyerr").textContent = msg || ""; }
+
+let topupTimer;
+async function topUp() {
+  try { await gh("POST", "/actions/workflows/review.yml/dispatches", { ref: "main" }); } catch (e) {}
+  clearTimeout(topupTimer); topupTimer = setTimeout(load, 45000);
+}
+
+async function act(n, a, btn) {
+  const issue = [...pending, ...queue].find(i => i.number === n); if (!issue) return;
+  if (a === "caption") { editing = issue; $("captext").value = capOf(issue); $("dlg").showModal(); return; }
+  const card = btn.closest("[data-n]"); card.querySelectorAll("button").forEach(b => b.disabled = true);
+  try {
+    if (a === "approve") { await gh("POST", `/issues/${n}/labels`, { labels: ["approved"] }); toast("Approved. It's in the posting queue."); }
+    if (a === "unapprove") { await gh("DELETE", `/issues/${n}/labels/approved`); toast("Removed from the queue. It's back in review."); }
+    if (a === "later" || a === "never") {
+      await gh("POST", `/issues/${n}/labels`, { labels: [a === "later" ? "returned" : "skipped"] });
+      await gh("PATCH", `/issues/${n}`, { state: "closed", state_reason: "not_planned" });
+      toast(a === "later" ? "Back in the pool. A new photo is coming." : "Won't be used. A new photo is coming.");
+      topUp();
+    }
+    await load();
+  } catch (e) { toast("That didn't save. Check your connection and try again."); card.querySelectorAll("button").forEach(b => b.disabled = false); }
+}
+
+$("review").addEventListener("click", e => { const b = e.target.closest("button[data-a]"); if (b) act(+b.closest("[data-n]").dataset.n, b.dataset.a, b); });
+$("queue").addEventListener("click", e => { const b = e.target.closest("button[data-a]"); if (b) act(+b.closest("[data-n]").dataset.n, b.dataset.a, b); });
+$("capcancel").addEventListener("click", () => $("dlg").close());
+$("capform").addEventListener("submit", async e => {
+  e.preventDefault(); const text = $("captext").value.trim(); if (!text || !editing) return;
+  const n = editing.number;
+  const body = editing.body.replace(/<!-- caption-start -->\n[\s\S]*?\n<!-- caption-end -->/, "<!-- caption-start -->\n" + text.replace(/\$/g, "$$$$") + "\n<!-- caption-end -->");
+  try { await gh("PATCH", `/issues/${n}`, { body }); await gh("POST", `/issues/${n}/labels`, { labels: ["approved"] }); $("dlg").close(); toast("Caption saved and approved."); load(); }
+  catch (err) { toast("That didn't save. Try again."); }
+});
+$("keyform").addEventListener("submit", e => { e.preventDefault(); token = $("key").value.trim(); if (!token) return; try { localStorage.setItem(KEY, token); } catch (err) {} $("key").value = ""; load(); });
+$("forget").addEventListener("click", () => { try { localStorage.removeItem(KEY); } catch (e) {} token = ""; showSetup("Key removed from this device."); });
+$("refresh").addEventListener("click", load);
+setInterval(paintClock, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && token) load(); });
+if (token) load(); else showSetup();
+}
+</script>
+</body>
+</html>
