@@ -60,6 +60,18 @@ button:disabled{opacity:.5;cursor:wait}
 .toast.on{opacity:1}
 dialog{border:0;border-radius:16px;padding:0;width:min(560px,94vw);background:var(--card);color:var(--ink)}
 dialog::backdrop{background:rgba(0,0,0,.5)}
+#viewdlg{width:min(720px,96vw);max-height:96vh}
+#viewdlg::backdrop{background:rgba(0,0,0,.82)}
+.vwrap{background:#111;border-radius:16px 16px 0 0;display:flex;justify-content:center}
+.vframe{position:relative;width:100%;overflow:hidden;background:#111}
+.vframe .bg{position:absolute;inset:-8%;background-size:cover;background-position:center;filter:blur(28px) brightness(.75)}
+.vframe img{position:relative;display:block;width:100%;height:100%;object-fit:contain}
+.vbody{padding:14px 18px 18px}
+.vbody .vcap{white-space:pre-wrap;margin:0 0 8px}
+.vbody .vtags{color:var(--mute);font-size:14px;margin:0}
+.vhead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.vhead b{font:700 18px/1.2 "Barlow Condensed",sans-serif}
+.q img{cursor:zoom-in}
 .dlg{padding:20px}
 textarea,input{width:100%;font:16px/1.45 Barlow,sans-serif;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg);color:var(--ink)}
 textarea{min-height:150px;resize:vertical}
@@ -133,6 +145,9 @@ a{color:var(--track)}
   <div id="invout" hidden style="margin-top:14px"><label class="foot" for="invlink">Invite link</label><textarea id="invlink" readonly style="min-height:90px;font-size:14px"></textarea></div>
   <div class="row"><button type="button" id="invclose">Close</button><button type="button" id="invcopy" hidden>Copy link</button><button class="ok" type="submit" id="invmake">Create invite link</button></div>
 </form></dialog>
+<dialog id="viewdlg" aria-label="Post preview"><div class="vwrap"><div class="vframe" id="vframe"><div class="bg" id="vbg"></div><img id="vimg" alt=""></div></div>
+  <div class="vbody"><div class="vhead"><b id="vwhen"></b><button type="button" id="vclose">Close</button></div>
+  <p class="vcap" id="vcap"></p><p class="vtags" id="vtags"></p></div></dialog>
 <div class="toast" id="toast" role="status"></div>
 
 <script>
@@ -210,9 +225,9 @@ function renderQueue() {
   const slots = nextSlots(Math.max(queue.length, 1));
   $("queue").innerHTML = queue.length ? queue.map((i, k) => { const m = metaOf(i); return `
     <li data-n="${i.number}"><div class="when">${esc(fmtDay(slots[k]))}<small>6:00 PM ET</small></div>
-    <img loading="lazy" src="${esc(m.url)}" alt="">
+    <img loading="lazy" src="${esc(m.url)}" alt="View full size" data-a="view">
     <div class="tt"><div class="t">${esc(m.album_title)}</div><div class="c">${esc(capOf(i))}</div></div>
-    <div class="rm"><button data-a="editcap">Edit caption</button> <button data-a="unapprove">Remove from queue</button></div></li>`; }).join("")
+    <div class="rm"><button data-a="view">View</button> <button data-a="editcap">Edit caption</button> <button data-a="unapprove">Remove from queue</button></div></li>`; }).join("")
     : `<li style="display:block"><div class="empty">The queue is empty. Approve a photo above, or nothing will post on ${esc(fmtDay(slots[0]))}.</div></li>`;
 }
 function renderPosted(list) {
@@ -344,6 +359,7 @@ async function fill(n) {
 
 async function act(n, a, btn) {
   const issue = [...pending, ...queue].find(i => i.number === n); if (!issue) return;
+  if (a === "view") { showView(issue); return; }
   if (a === "caption" || a === "editcap") {
     editing = issue; editMode = a; $("captext").value = capOf(issue);
     $("dlgtitle").textContent = a === "editcap" ? "Edit caption" : "Approve with a new caption";
@@ -366,7 +382,22 @@ async function act(n, a, btn) {
 }
 
 $("review").addEventListener("click", e => { const b = e.target.closest("button[data-a]"); if (b) act(+b.closest("[data-n]").dataset.n, b.dataset.a, b); });
-$("queue").addEventListener("click", e => { const b = e.target.closest("button[data-a]"); if (b) act(+b.closest("[data-n]").dataset.n, b.dataset.a, b); });
+$("queue").addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b) act(+b.closest("[data-n]").dataset.n, b.dataset.a, b); });
+function showView(issue) {
+  const m = metaOf(issue), k = queue.findIndex(i => i.number === issue.number), slots = nextSlots(Math.max(queue.length, 1));
+  $("vwhen").textContent = k >= 0 ? "Posts " + fmtDay(slots[k]) + " at 6:00 PM ET" : m.album_title;
+  $("vcap").textContent = capOf(issue);
+  $("vtags").textContent = $("tags").textContent && $("tags").textContent !== "…" ? $("tags").textContent : DEFAULT_TAGS;
+  const img = $("vimg"), frame = $("vframe");
+  const shape = r => { frame.style.aspectRatio = String(r); frame.style.width = "min(100%, calc(70vh * " + r + "))"; };
+  shape(0.8);
+  img.onload = () => shape(Math.min(1.91, Math.max(0.8, img.naturalWidth / img.naturalHeight)));
+  img.src = m.url; img.alt = m.album_title || "";
+  $("vbg").style.backgroundImage = "url(\"" + String(m.url).replace(/["\\]/g, "") + "\")";
+  $("viewdlg").showModal();
+}
+$("vclose").addEventListener("click", () => $("viewdlg").close());
+$("viewdlg").addEventListener("click", e => { if (e.target === $("viewdlg")) $("viewdlg").close(); });
 $("capcancel").addEventListener("click", () => $("dlg").close());
 $("capform").addEventListener("submit", async e => {
   e.preventDefault(); const text = $("captext").value.trim(); if (!text || !editing) return;
