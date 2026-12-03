@@ -143,7 +143,7 @@ const DEFAULT_TAGS = "#TMIRCE #TMIRCEUPSTATE #exercise #fitness #Albany #social 
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let token = ""; try { token = localStorage.getItem(KEY) || ""; } catch (e) {}
-let pending = [], queue = [], editing = null, editMode = "caption", lastPostedET = null, queueSize = 6, manifest = null, filling = false;
+let fresh = [], gone = new Set(), ov = {}, pending = [], queue = [], editing = null, editMode = "caption", lastPostedET = null, queueSize = 6, manifest = null, filling = false;
 
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 3200); }
 
@@ -227,6 +227,13 @@ async function load(noFill) {
     const [open, posted] = await Promise.all([
       gh("GET", "/issues?labels=candidate&state=open&per_page=100&sort=created&direction=asc"),
       gh("GET", "/issues?labels=posted&state=closed&per_page=8&sort=updated&direction=desc")]);
+    // GitHub's filtered lists can lag a few seconds behind changes made here, so patch them up locally.
+    const listed = new Set(open.map(i => i.number));
+    fresh = fresh.filter(i => i && Array.isArray(i.labels) && !listed.has(i.number) && !gone.has(i.number));
+    for (const i of fresh) open.push(i);
+    for (let k = open.length - 1; k >= 0; k--) if (gone.has(open[k].number)) open.splice(k, 1);
+    for (const i of open) { const o = ov[i.number]; if (o && Date.now() - o.t < 120000) { if (o.body) i.body = o.body; if ("approved" in o) { i.labels = i.labels.filter(l => l.name !== "approved"); if (o.approved) i.labels.push({ name: "approved" }); } } }
+    open.sort((a, b) => a.number - b.number);
     pending = open.filter(i => !labels(i).includes("approved"));
     queue = open.filter(i => labels(i).includes("approved"));
     posted.sort((a, b) => new Date(b.closed_at) - new Date(a.closed_at));
@@ -294,7 +301,7 @@ async function fill(n) {
     for (let k = 0; k < n && pool.length; k++) {
       const [a, p] = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
       const meta = { photo_id: p.id, url: p.url, album_id: a.id, album_title: a.title, date: p.date || a.date };
-      await gh("POST", "/issues", { title: ("📸 " + a.title).slice(0, 200), body: issueBody(meta, defaultCaption(a, p)), labels: ["candidate"] });
+      fresh.push(await gh("POST", "/issues", { title: ("📸 " + a.title).slice(0, 200), body: issueBody(meta, defaultCaption(a, p)), labels: ["candidate"] }));
     }
   } catch (e) {
     // Fall back to asking the bot (about a minute) if this key can't read the photo list.
@@ -312,11 +319,12 @@ async function act(n, a, btn) {
   }
   const card = btn.closest("[data-n]"); card.querySelectorAll("button").forEach(b => b.disabled = true);
   try {
-    if (a === "approve") { await gh("POST", `/issues/${n}/labels`, { labels: ["approved"] }); toast("Approved. It's in the posting queue."); }
-    if (a === "unapprove") { await gh("DELETE", `/issues/${n}/labels/approved`); toast("Removed from the queue. It's back in review."); }
+    if (a === "approve") { await gh("POST", `/issues/${n}/labels`, { labels: ["approved"] }); ov[n] = { ...ov[n], t: Date.now(), approved: true }; toast("Approved. It's in the posting queue."); }
+    if (a === "unapprove") { await gh("DELETE", `/issues/${n}/labels/approved`); ov[n] = { ...ov[n], t: Date.now(), approved: false }; toast("Removed from the queue. It's back in review."); }
     if (a === "later" || a === "never") {
       await gh("POST", `/issues/${n}/labels`, { labels: [a === "later" ? "returned" : "skipped"] });
       await gh("PATCH", `/issues/${n}`, { state: "closed", state_reason: "not_planned" });
+      gone.add(n);
       toast(a === "later" ? "Back in the pool. Adding a new photo…" : "Won't be used. Adding a new photo…");
       await fill(1);
     }
@@ -333,7 +341,8 @@ $("capform").addEventListener("submit", async e => {
   const body = editing.body.replace(/<!-- caption-start -->\n[\s\S]*?\n<!-- caption-end -->/, "<!-- caption-start -->\n" + text.replace(/\$/g, "$$$$") + "\n<!-- caption-end -->");
   try {
     await gh("PATCH", `/issues/${n}`, { body });
-    if (editMode !== "editcap") await gh("POST", `/issues/${n}/labels`, { labels: ["approved"] });
+    ov[n] = { ...ov[n], t: Date.now(), body };
+    if (editMode !== "editcap") { await gh("POST", `/issues/${n}/labels`, { labels: ["approved"] }); ov[n].approved = true; }
     $("dlg").close(); toast(editMode === "editcap" ? "Caption updated." : "Caption saved and approved."); load();
   }
   catch (err) { toast("That didn't save. Try again."); }
