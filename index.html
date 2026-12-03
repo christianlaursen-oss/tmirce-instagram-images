@@ -32,6 +32,12 @@ header .logo{display:block;width:min(340px,78vw);height:auto;margin:0 0 10px}
 .clock span{white-space:nowrap}
 h2{font-size:28px;margin:0 0 4px}
 .lead{color:var(--mute);margin:0 0 18px}
+.freq{display:grid;gap:8px;margin:-6px 0 22px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+.freq .row{display:flex;flex-wrap:wrap;gap:8px}
+.freq .row button{flex:0 0 auto}
+.freqok{padding:12px;border-radius:10px;background:var(--bg)}
+.freqok p{margin:0 0 10px}.freqok .note{color:var(--warn);font-size:15px}
+.freqok button.go{background:var(--green);border-color:var(--green);color:#fff}
 .pickfrom{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:-6px 0 20px;font-weight:600}
 .pickfrom select{font:16px/1.3 Barlow,sans-serif;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--card);color:var(--ink);max-width:100%}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:18px}
@@ -133,7 +139,13 @@ a{color:var(--track)}
 
     <section class="band" style="padding-top:0"><div class="wrap">
       <h2>Posting queue</h2>
-      <p class="lead">One photo posts every Sunday at 2:00 PM and every Wednesday at 6:00 PM Eastern, top of the list first. Drag ⋮⋮ to change the order.</p>
+      <p class="lead"><span id="schedtext">One photo posts every Sunday at 2:00 PM and every Wednesday at 6:00 PM Eastern</span>, top of the list first. Drag ⋮⋮ to change the order.</p>
+      <form class="freq" id="freqform">
+        <label for="freq"><b>Posting Frequency</b></label>
+        <textarea id="freq" rows="2" placeholder="Example: Post once a week on Wednesday at 2pm"></textarea>
+        <div class="row"><button type="submit">Check schedule</button></div>
+        <div class="freqok" id="freqok" hidden></div>
+      </form>
       <ul class="q" id="queue"></ul>
     </div></section>
 
@@ -174,7 +186,7 @@ const DEFAULT_TAGS = "#TMIRCE #TMIRCEUPSTATE #exercise #fitness #Albany #social 
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let token = ""; try { token = localStorage.getItem(KEY) || ""; } catch (e) {}
-let mode = "queue_end", settingsIssue = null;
+let mode = "queue_end", settingsIssue = null, settings = {}, proposed = null;
 let fresh = [], gone = new Set(), ov = {}, pending = [], queue = [], editing = null, editMode = "caption", lastPostedET = null, queueSize = 6, manifest = null, filling = false;
 
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 3200); }
@@ -197,28 +209,119 @@ const labels = i => i.labels.map(l => l.name);
 const takenOn = iso => { if (!iso) return ""; const [y, m, d] = iso.slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
 
 /* ---------- schedule: Sundays 2:00 PM and Wednesdays 6:00 PM, America/New_York ---------- */
-const SLOTS = [{ wd: 0, h: 14 }, { wd: 3, h: 18 }];   // keep in sync with due_now() in scripts/bot.py
+// Posting schedule (New York time, wd: 0 = Sunday). Saved in the settings issue; the bot reads the same thing.
+const DEFAULT_SLOTS = [{ wd: 0, h: 14, m: 0 }, { wd: 3, h: 18, m: 0 }];
+let SLOTS = DEFAULT_SLOTS, SAVED_AT = null;
 function etParts(d) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23", weekday: "short" }).formatToParts(d).map(x => [x.type, x.value]));
   return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour, min: +p.minute, wd: ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].indexOf(p.weekday) };
 }
-function etToDate(y, m, d, h) { // find the UTC instant that is h:00 on y-m-d in New York
-  for (const off of [4, 5]) { const t = new Date(Date.UTC(y, m - 1, d, h + off)); const p = etParts(t); if (p.d === d && p.h === h) return t; }
-  return new Date(Date.UTC(y, m - 1, d, h + 5));
+function etToDate(y, m, d, h, mi = 0) { // find the UTC instant that is h:mi on y-m-d in New York
+  for (const off of [4, 5]) { const t = new Date(Date.UTC(y, m - 1, d, h + off, mi)); const p = etParts(t); if (p.d === d && p.h === h) return t; }
+  return new Date(Date.UTC(y, m - 1, d, h + 5, mi));
 }
 function nextSlots(n) {
-  const now = new Date(), p = etParts(now), out = [];
+  const now = new Date(), p = etParts(now), out = [], nowMin = p.h * 60 + p.min;
   const postedToday = lastPostedET && lastPostedET.y === p.y && lastPostedET.m === p.m && lastPostedET.d === p.d;
-  for (let k = 0; out.length < n && k < 400; k++) {
+  const slots = SLOTS.slice().sort((a, b) => a.h * 60 + a.m - (b.h * 60 + b.m));
+  for (let k = 0; out.length < n && k < 3000; k++) {
     const day = new Date(Date.UTC(p.y, p.m - 1, p.d + k)), wd = day.getUTCDay();
-    for (const s of SLOTS) {
+    for (const s of slots) {
       if (s.wd !== wd) continue;
+      const at = s.h * 60 + s.m;
       // Today's slot counts until it has posted (or 3 hours have passed with nothing approved).
-      if (k === 0 && (p.h >= s.h && postedToday || p.h >= s.h + 3)) continue;
-      out.push(etToDate(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), s.h));
+      if (k === 0 && (nowMin >= at && postedToday && lastPostedET.h * 60 + lastPostedET.min >= at - 5 || nowMin >= at + 180)) continue;
+      if (k === 0 && nowMin >= at && SAVED_AT && etToDate(p.y, p.m, p.d, s.h, s.m) < SAVED_AT) continue;   // was already past when this schedule was saved
+      out.push(etToDate(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), s.h, s.m));
     }
   }
   return out.slice(0, n);
+}
+
+/* ---------- Posting Frequency: plain-English schedule -> slots, confirmed before saving ---------- */
+const DAYNAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const DAY_RE = /\b(sun|mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?)(?:day)?s?\b|\b(weekdays?|weekends?|every ?day|each day|daily|nightly)\b/gi;
+const DAY_IDX = { sun: 0, mon: 1, tue: 2, tues: 2, wed: 3, wednes: 3, thu: 4, thur: 4, thurs: 4, fri: 5, sat: 6, satur: 6 };
+function daysIn(text) {
+  const out = new Set();
+  // ranges like "Monday through Friday", "mon-fri"
+  text = text.replace(/\b(sun|mon|tue|wed|thu|fri|sat)\w*\s*(?:-|–|to|through|thru)\s*(sun|mon|tue|wed|thu|fri|sat)\w*/gi, (_, a, b) => {
+    let i = DAY_IDX[a.toLowerCase()], j = DAY_IDX[b.toLowerCase()];
+    for (let k = 0; k < 7; k++) { out.add((i + k) % 7); if ((i + k) % 7 === j) break; }
+    return " ";
+  });
+  for (const m of text.matchAll(DAY_RE)) {
+    if (m[1]) out.add(DAY_IDX[m[1].toLowerCase()]);
+    else { const w = m[2].toLowerCase(); if (w.startsWith("weekday")) [1, 2, 3, 4, 5].forEach(d => out.add(d)); else if (w.startsWith("weekend")) [6, 0].forEach(d => out.add(d)); else [0, 1, 2, 3, 4, 5, 6].forEach(d => out.add(d)); }
+  }
+  return [...out];
+}
+function timesIn(text) {
+  const out = [];
+  text = text.replace(/\bnoon\b/gi, " 12:00pm ").replace(/\bmidnight\b/gi, " 12:00am ");
+  for (const m of text.matchAll(/\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?(?=\s|$|[,.;!)])/gi)) {
+    const pre = text.slice(Math.max(0, m.index - 12), m.index).toLowerCase();
+    let h = +m[1], mi = m[2] ? +m[2] : 0; const ap = m[3] ? m[3][0].toLowerCase() : null;
+    // Only numbers that look like times: with am/pm, with :mm, or right after "at"/"@".
+    if (!ap && !m[2] && !/(?:\bat|@)\s*$/.test(pre)) continue;
+    if (mi > 59 || h > 23 || (ap && (h < 1 || h > 12))) return { bad: m[0].trim() };
+    let guessed = false;
+    if (ap === "p" && h < 12) h += 12; else if (ap === "a" && h === 12) h = 0;
+    else if (!ap && h >= 1 && h <= 12) { guessed = true; if (h <= 6 || h === 12) h = h === 12 ? 12 : h + 12; }   // bare "at 6" -> 6 PM, "at 9" -> 9 AM
+    out.push({ h, m: mi, guessed });
+  }
+  return out;
+}
+function parseSchedule(text) {
+  const t = " " + (text || "").toLowerCase().replace(/[’']/g, "") + " ";
+  if (!t.trim()) return { error: "Type a schedule first, like “Sundays at 2pm and Wednesdays at 6pm”." };
+  if (/every other|biweekly|bi-weekly|every (2|two|3|three) weeks|fortnight|monthly|once a month|per month/.test(t))
+    return { error: "Right now posts can repeat every week (or every day), not every other week or monthly. Try something like “Wednesdays at 2pm”." };
+  const clauses = t.split(/\band\b|\balso\b|\bplus\b|[,;&\n+]|\bthen\b/);
+  const slots = [], notes = []; let pendingDays = [], lastDays = [];
+  for (const c of clauses) {
+    const d = daysIn(c), tm = timesIn(c);
+    if (tm.bad) return { error: `I couldn't read “${tm.bad}” as a time. Try something like 2pm or 6:30pm.` };
+    if (tm.some(x => x.guessed)) notes.push("I assumed AM/PM where you didn't say. Check the times below.");
+    if (d.length && tm.length) { const days = pendingDays.concat(d); for (const w of days) for (const x of tm) slots.push({ wd: w, h: x.h, m: x.m }); lastDays = days; pendingDays = []; }
+    else if (d.length) pendingDays = pendingDays.concat(d);
+    else if (tm.length) {
+      const days = pendingDays.length ? pendingDays : lastDays;
+      if (!days.length) return { error: "Which day(s)? For example: “Wednesdays at 2pm” or “every day at 7am”." };
+      for (const w of days) for (const x of tm) slots.push({ wd: w, h: x.h, m: x.m }); lastDays = days; pendingDays = [];
+    }
+  }
+  if (pendingDays.length) return { error: `What time on ${listJoin([...new Set(pendingDays)].map(d => DAYNAMES[d]))}? For example: “… at 2pm”.` };
+  if (!slots.length) return { error: "I couldn't find a day and time in that. Try something like “Sundays at 2pm and Wednesdays at 6pm”." };
+  const seen = new Set(), uniq = slots.filter(x => { const k = x.wd + ":" + x.h + ":" + x.m; if (seen.has(k)) return false; seen.add(k); return true; })
+    .sort((a, b) => a.wd - b.wd || a.h * 60 + a.m - (b.h * 60 + b.m));
+  const per = { once: 1, twice: 2, "three times": 3, "four times": 4, "five times": 5 };
+  const pw = /\b(once|twice|three times|four times|five times) (?:a|per|each) week\b/.exec(t);
+  if (pw && per[pw[1]] !== uniq.length) notes.push(`You said ${pw[1]} a week, but that's ${uniq.length} post${uniq.length === 1 ? "" : "s"} a week.`);
+  const pd = /\b(once|twice) (?:a|per|each) day\b/.exec(t);
+  if (pd && uniq.length % 7 === 0 && per[pd[1]] !== uniq.length / 7) notes.push(`You said ${pd[1]} a day, but that's ${uniq.length / 7} a day.`);
+  const odd = uniq.find(x => x.m);
+  if (odd) notes.push(`The bot checks once an hour, a few minutes past the hour, so a ${hm(odd.h, odd.m)} post goes out around ${hm((odd.h + 1) % 24, 7)}.`);
+  return { slots: uniq, notes: [...new Set(notes)] };
+}
+window.tmirceParseSchedule = parseSchedule;
+const listJoin = a => a.length <= 1 ? a.join("") : a.length === 2 ? a.join(" and ") : a.slice(0, -1).join(", ") + ", and " + a.at(-1);
+const hm = (h, m) => new Date(Date.UTC(2000, 0, 1, h, m)).toLocaleTimeString("en-US", { timeZone: "UTC", hour: "numeric", minute: "2-digit" });
+function describeSchedule(slots) {
+  if (!slots.length) return "No posting times set";
+  const byTime = new Map();
+  for (const s of slots) { const k = s.h * 60 + s.m; if (!byTime.has(k)) byTime.set(k, []); byTime.get(k).push(s.wd); }
+  const byDays = new Map();   // same set of days -> list the times together ("every Saturday at 9:00 AM and 4:00 PM")
+  for (const [k, w] of [...byTime.entries()].sort((a, b) => a[0] - b[0])) {
+    const wds = [...new Set(w)].sort((a, b) => a - b), key = wds.join();
+    if (!byDays.has(key)) byDays.set(key, { wds, times: [] }); byDays.get(key).times.push(hm(Math.floor(k / 60), k % 60));
+  }
+  const parts = [...byDays.values()].map(({ wds, times }) => {
+    const days = wds.length === 7 ? "every day" : wds.join() === "1,2,3,4,5" ? "every weekday" : wds.join() === "0,6" ? "every Saturday and Sunday" : "every " + listJoin(wds.map(d => DAYNAMES[d]));
+    return days + " at " + listJoin(times);
+  });
+  const n = slots.length;
+  return (n === 1 ? "One photo posts " : n + " photos a week post ") + listJoin(parts) + " Eastern";
 }
 const fmtTime = t => t.toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }) + " ET";
 const fmtDay = t => t.toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "short", month: "numeric", day: "numeric" });
@@ -281,13 +384,13 @@ async function load(noFill) {
     queue = open.filter(i => labels(i).includes("approved")).sort((a, b) => qkey(a) - qkey(b));
     posted.sort((a, b) => new Date(b.closed_at) - new Date(a.closed_at));
     lastPostedET = posted[0] ? etParts(new Date(posted[0].closed_at)) : null;
+    await loadSettings();
     $("setup").hidden = true; $("joinbox").hidden = true; $("app").hidden = false;
     renderReview(); renderQueue(); renderPosted(posted); paintClock();
     const alerts = await gh("GET", "/issues?labels=bot-alert&state=open&per_page=5").catch(() => []);
     $("alerts").innerHTML = alerts.map(a => `<div class="warn"><b>${esc(a.title)}</b>. <a href="${esc(a.html_url)}">Details</a></div>`).join("");
     gh("GET", "/actions/variables/HASHTAGS").then(v => $("tags").textContent = v.value).catch(() => $("tags").textContent = DEFAULT_TAGS);
     try { queueSize = parseInt((await gh("GET", "/actions/variables/QUEUE_SIZE")).value, 10) || 6; } catch (e) { queueSize = 6; }
-    await loadSettings();
     if (!noFill && pending.length < queueSize && !filling) { await fill(queueSize - pending.length); return load(true); }
   } catch (e) {
     if (e.auth) { showSetup("That key didn't work. It may have expired or been mistyped."); return; }
@@ -299,24 +402,54 @@ const SET_RE = /<!-- tmirce-settings\n([\s\S]*?)\n-->/;
 const MODES = { now: "this time of year", queue_end: "the time of year at the end of the posting queue", random: "anywhere in the archive" };
 async function loadSettings() {
   try {
-    if (!settingsIssue) settingsIssue = (await gh("GET", "/issues?labels=bot-settings&state=open&per_page=1"))[0] || null;
+    settingsIssue = settingsIssue ? await gh("GET", `/issues/${settingsIssue.number}`) : (await gh("GET", "/issues?labels=bot-settings&state=open&per_page=1"))[0] || null;
     const m = settingsIssue && SET_RE.exec(settingsIssue.body || "");
-    const v = m ? JSON.parse(m[1]).suggest_from : null;
-    if (v && MODES[v]) mode = v;
+    settings = m ? JSON.parse(m[1]) : {};
+    if (settings.suggest_from && MODES[settings.suggest_from]) mode = settings.suggest_from;
+    const sl = Array.isArray(settings.schedule) ? settings.schedule.filter(x => x && x.wd >= 0 && x.wd <= 6 && x.h >= 0 && x.h <= 23) : [];
+    SLOTS = sl.length ? sl.map(x => ({ wd: x.wd, h: x.h, m: x.m || 0 })) : DEFAULT_SLOTS;
+    SAVED_AT = settings.schedule_saved ? new Date(settings.schedule_saved) : null;
   } catch (e) {}
   $("mode").value = mode;
+  $("schedtext").textContent = describeSchedule(SLOTS);
+}
+async function saveSettings(changes) {
+  const next = { ...settings, ...changes };
+  const body = "<!-- tmirce-settings\n" + JSON.stringify(next) + "\n-->\nSettings for the TMIRCE photo bot, changed from the review page. Keep this issue open.\n";
+  if (settingsIssue) { await gh("PATCH", `/issues/${settingsIssue.number}`, { body }); settingsIssue.body = body; }
+  else {
+    await gh("POST", "/labels", { name: "bot-settings", color: "777777", description: "Review page settings" }).catch(() => {});
+    settingsIssue = await gh("POST", "/issues", { title: "⚙️ Review page settings", body, labels: ["bot-settings"] });
+  }
+  settings = next;
 }
 $("mode").addEventListener("change", async e => {
   const prev = mode; mode = e.target.value;
-  const body = "<!-- tmirce-settings\n" + JSON.stringify({ suggest_from: mode }) + "\n-->\nSettings for the TMIRCE photo bot, changed from the review page. Keep this issue open.\n";
   try {
-    if (settingsIssue) { await gh("PATCH", `/issues/${settingsIssue.number}`, { body }); settingsIssue.body = body; }
-    else {
-      await gh("POST", "/labels", { name: "bot-settings", color: "777777", description: "Review page settings" }).catch(() => {});
-      settingsIssue = await gh("POST", "/issues", { title: "⚙️ Review page settings", body, labels: ["bot-settings"] });
-    }
+    await saveSettings({ suggest_from: mode });
     toast("Saved. New suggestions will come from " + MODES[mode] + ".");
   } catch (err) { mode = prev; $("mode").value = prev; toast("Couldn't save that setting. Try again."); }
+});
+$("freqform").addEventListener("submit", e => {
+  e.preventDefault();
+  const r = parseSchedule($("freq").value), box = $("freqok"); box.hidden = false; proposed = null;
+  if (r.error) { box.innerHTML = `<p>${esc(r.error)}</p>`; return; }
+  proposed = { slots: r.slots, text: $("freq").value.trim() };
+  const first = (() => { const keep = [SLOTS, SAVED_AT]; SLOTS = r.slots; SAVED_AT = new Date(); const t = nextSlots(1)[0]; [SLOTS, SAVED_AT] = keep; return t; })();
+  box.innerHTML = `<p><b>${esc(describeSchedule(r.slots))}.</b></p>` +
+    r.notes.map(n => `<p class="note">${esc(n)}</p>`).join("") +
+    (first ? `<p>The next post would go out ${esc(fmtDay(first))} at ${esc(fmtTime(first))}.</p>` : "") +
+    `<div class="row"><button type="button" class="go" id="freqsave">Save this schedule</button><button type="button" id="freqcancel">Cancel</button></div>`;
+  $("freqsave").addEventListener("click", async () => {
+    try {
+      const savedAt = new Date();
+      await saveSettings({ schedule: proposed.slots, schedule_text: proposed.text, schedule_saved: savedAt.toISOString() });
+      SLOTS = proposed.slots; SAVED_AT = savedAt; $("schedtext").textContent = describeSchedule(SLOTS);
+      box.hidden = true; $("freq").value = ""; renderQueue(); paintClock();
+      toast("Saved. " + describeSchedule(SLOTS) + ".");
+    } catch (err) { toast("Couldn't save the schedule. Try again."); }
+  });
+  $("freqcancel").addEventListener("click", () => { box.hidden = true; proposed = null; });
 });
 function showSetup(msg) { $("app").hidden = true; $("joinbox").hidden = true; $("setup").hidden = false; $("keyerr").textContent = msg || ""; }
 function showJoin() { $("app").hidden = true; $("setup").hidden = true; $("joinbox").hidden = false; }
