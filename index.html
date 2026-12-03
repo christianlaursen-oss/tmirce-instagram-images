@@ -47,6 +47,7 @@ button:disabled{opacity:.5;cursor:wait}
 .no{color:var(--track);border-color:color-mix(in srgb,var(--track) 45%,transparent)}
 .full{grid-column:1/-1}
 .q{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.rm{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .q li{display:grid;grid-template-columns:96px 64px minmax(0,1fr) auto;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
 .q .when{font:700 18px/1.15 "Barlow Condensed",sans-serif}
 .q .when small{display:block;font:500 13px Barlow,sans-serif;color:var(--mute)}
@@ -68,7 +69,7 @@ textarea{min-height:150px;resize:vertical}
 a{color:var(--track)}
 .foot{color:var(--mute);font-size:14px}
 .foot button{min-height:36px;font-size:14px}
-@media(max-width:600px){.q li{grid-template-columns:56px minmax(0,1fr);grid-template-areas:"img when" "img t" "btn btn"}.q img{grid-area:img;width:56px;height:56px}.q .when{grid-area:when}.q .tt{grid-area:t}.q .rm{grid-area:btn}.q li>.rm button{width:100%}}
+@media(max-width:600px){.q li{grid-template-columns:56px minmax(0,1fr);grid-template-areas:"img when" "img t" "btn btn"}.q img{grid-area:img;width:56px;height:56px}.q .when{grid-area:when}.q .tt{grid-area:t}.q .rm{grid-area:btn}.q li>.rm button{flex:1}}
 @media(prefers-reduced-motion:reduce){.toast{transition:none}}
 </style>
 </head>
@@ -119,10 +120,10 @@ a{color:var(--track)}
 </main>
 
 <dialog id="dlg"><form class="dlg" method="dialog" id="capform">
-  <h2>Approve with a new caption</h2>
+  <h2 id="dlgtitle">Approve with a new caption</h2>
   <p class="lead" style="margin-bottom:10px">Hashtags are added automatically, so leave them out.</p>
   <textarea id="captext" aria-label="Caption"></textarea>
-  <div class="row"><button type="button" id="capcancel">Cancel</button><button class="ok" type="submit">Save caption &amp; approve</button></div>
+  <div class="row"><button type="button" id="capcancel">Cancel</button><button class="ok" type="submit" id="dlgsave">Save caption &amp; approve</button></div>
 </form></dialog>
 <dialog id="invdlg"><form class="dlg" id="invform">
   <h2>Invite someone</h2>
@@ -142,17 +143,17 @@ const DEFAULT_TAGS = "#TMIRCE #TMIRCEUPSTATE #exercise #fitness #Albany #social 
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let token = ""; try { token = localStorage.getItem(KEY) || ""; } catch (e) {}
-let pending = [], queue = [], editing = null, lastPostedET = null;
+let pending = [], queue = [], editing = null, editMode = "caption", lastPostedET = null, queueSize = 6, manifest = null, filling = false;
 
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 3200); }
 
-async function gh(method, path, body) {
+async function gh(method, path, body, accept) {
   const r = await fetch(path.startsWith("http") ? path : API + path, {
-    method, headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", ...(body ? { "Content-Type": "application/json" } : {}) },
+    method, headers: { Authorization: "Bearer " + token, Accept: accept || "application/vnd.github+json", ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
   if (r.status === 401 || r.status === 403 && method === "GET") throw Object.assign(new Error("key"), { auth: true });
   if (!r.ok) throw new Error(method + " " + path + " → " + r.status);
-  return r.status === 204 ? null : r.json();
+  return r.status === 204 ? null : accept ? r.text() : r.json();
 }
 
 const metaOf = i => { const m = /<!-- tmirce-bot\n([\s\S]*?)\n-->/.exec(i.body || ""); try { return m ? JSON.parse(m[1]) : {}; } catch (e) { return {}; } };
@@ -211,7 +212,7 @@ function renderQueue() {
     <li data-n="${i.number}"><div class="when">${esc(fmtDay(slots[k]))}<small>6:00 PM ET</small></div>
     <img loading="lazy" src="${esc(m.url)}" alt="">
     <div class="tt"><div class="t">${esc(m.album_title)}</div><div class="c">${esc(capOf(i))}</div></div>
-    <div class="rm"><button data-a="unapprove">Remove from queue</button></div></li>`; }).join("")
+    <div class="rm"><button data-a="editcap">Edit caption</button> <button data-a="unapprove">Remove from queue</button></div></li>`; }).join("")
     : `<li style="display:block"><div class="empty">The queue is empty. Approve a photo above, or nothing will post on ${esc(fmtDay(slots[0]))}.</div></li>`;
 }
 function renderPosted(list) {
@@ -221,7 +222,7 @@ function renderPosted(list) {
     : `<li style="display:block"><div class="empty">Nothing posted yet.</div></li>`;
 }
 
-async function load() {
+async function load(noFill) {
   try {
     const [open, posted] = await Promise.all([
       gh("GET", "/issues?labels=candidate&state=open&per_page=100&sort=created&direction=asc"),
@@ -235,6 +236,8 @@ async function load() {
     const alerts = await gh("GET", "/issues?labels=bot-alert&state=open&per_page=5").catch(() => []);
     $("alerts").innerHTML = alerts.map(a => `<div class="warn"><b>${esc(a.title)}</b>. <a href="${esc(a.html_url)}">Details</a></div>`).join("");
     gh("GET", "/actions/variables/HASHTAGS").then(v => $("tags").textContent = v.value).catch(() => $("tags").textContent = DEFAULT_TAGS);
+    try { queueSize = parseInt((await gh("GET", "/actions/variables/QUEUE_SIZE")).value, 10) || 6; } catch (e) { queueSize = 6; }
+    if (!noFill && pending.length < queueSize && !filling) { await fill(queueSize - pending.length); return load(true); }
   } catch (e) {
     if (e.auth) { showSetup("That key didn't work. It may have expired or been mistyped."); return; }
     toast("Couldn't reach GitHub. Try Refresh.");
@@ -262,15 +265,51 @@ async function openInvite(pw, code) {
 }
 const inviteCode = () => (location.hash.match(/^#invite\.([\w-]+\.[\w-]+\.[\w-]+)$/) || [])[1];
 
-let topupTimer;
-async function topUp() {
-  try { await gh("POST", "/actions/workflows/review.yml/dispatches", { ref: "main" }); } catch (e) {}
-  clearTimeout(topupTimer); topupTimer = setTimeout(load, 45000);
+/* ---------- picking new photos right here (same format the bot uses) ---------- */
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const niceDate = iso => { if (!iso) return ""; const [y, m, d] = iso.slice(0, 10).split("-").map(Number); return MONTHS[m - 1] + " " + d + ", " + y; };
+function defaultCaption(album, photo) {
+  const title = album.title.trim();
+  const when = /\b(19|20)\d\d\b/.test(title) ? "" : " (" + niceDate(photo.date || album.date) + ")";
+  const lines = ["From the TMIRCE archive 📸 " + title + when];
+  if (photo.caption) lines.push(photo.caption.trim());
+  return lines.join("\n");
+}
+function issueBody(meta, caption) {
+  return "<!-- tmirce-bot\n" + JSON.stringify(meta) + "\n-->\n<img src=\"" + meta.url + "\" width=\"480\">\n\n**Album:** " + meta.album_title +
+    "\n**Taken:** " + niceDate(meta.date) + "\n\n### Caption that will be posted\n<!-- caption-start -->\n" + caption + "\n<!-- caption-end -->\n\n---\n" +
+    "Review this photo on the TMIRCE photo review page. (Replies here also work: `approve`, `skip`, `reject for now`, `unapprove`, `caption: …`)\n\nHashtags are added automatically when it's posted.\n";
+}
+async function allCandidates() {
+  let out = [], page = 1;
+  for (;;) { const b = await gh("GET", `/issues?labels=candidate&state=all&per_page=100&page=${page}`); out = out.concat(b); if (b.length < 100) return out; page++; }
+}
+async function fill(n) {
+  if (n <= 0 || filling) return; filling = true;
+  try {
+    if (!manifest) manifest = JSON.parse(await gh("GET", "/contents/data/meetup_photos_manifest.json", null, "application/vnd.github.raw+json")).albums;
+    const used = new Set((await allCandidates()).filter(i => !labels(i).includes("returned")).map(i => metaOf(i).photo_id));
+    const pool = [];
+    for (const a of manifest) for (const p of a.photos) if (!used.has(p.id)) pool.push([a, p]);
+    for (let k = 0; k < n && pool.length; k++) {
+      const [a, p] = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+      const meta = { photo_id: p.id, url: p.url, album_id: a.id, album_title: a.title, date: p.date || a.date };
+      await gh("POST", "/issues", { title: ("📸 " + a.title).slice(0, 200), body: issueBody(meta, defaultCaption(a, p)), labels: ["candidate"] });
+    }
+  } catch (e) {
+    // Fall back to asking the bot (about a minute) if this key can't read the photo list.
+    try { await gh("POST", "/actions/workflows/review.yml/dispatches", { ref: "main" }); setTimeout(load, 45000); } catch (err) {}
+  } finally { filling = false; }
 }
 
 async function act(n, a, btn) {
   const issue = [...pending, ...queue].find(i => i.number === n); if (!issue) return;
-  if (a === "caption") { editing = issue; $("captext").value = capOf(issue); $("dlg").showModal(); return; }
+  if (a === "caption" || a === "editcap") {
+    editing = issue; editMode = a; $("captext").value = capOf(issue);
+    $("dlgtitle").textContent = a === "editcap" ? "Edit caption" : "Approve with a new caption";
+    $("dlgsave").textContent = a === "editcap" ? "Save caption" : "Save caption & approve";
+    $("dlg").showModal(); return;
+  }
   const card = btn.closest("[data-n]"); card.querySelectorAll("button").forEach(b => b.disabled = true);
   try {
     if (a === "approve") { await gh("POST", `/issues/${n}/labels`, { labels: ["approved"] }); toast("Approved. It's in the posting queue."); }
@@ -278,8 +317,8 @@ async function act(n, a, btn) {
     if (a === "later" || a === "never") {
       await gh("POST", `/issues/${n}/labels`, { labels: [a === "later" ? "returned" : "skipped"] });
       await gh("PATCH", `/issues/${n}`, { state: "closed", state_reason: "not_planned" });
-      toast(a === "later" ? "Back in the pool. A new photo is coming." : "Won't be used. A new photo is coming.");
-      topUp();
+      toast(a === "later" ? "Back in the pool. Adding a new photo…" : "Won't be used. Adding a new photo…");
+      await fill(1);
     }
     await load();
   } catch (e) { toast("That didn't save. Check your connection and try again."); card.querySelectorAll("button").forEach(b => b.disabled = false); }
@@ -292,12 +331,16 @@ $("capform").addEventListener("submit", async e => {
   e.preventDefault(); const text = $("captext").value.trim(); if (!text || !editing) return;
   const n = editing.number;
   const body = editing.body.replace(/<!-- caption-start -->\n[\s\S]*?\n<!-- caption-end -->/, "<!-- caption-start -->\n" + text.replace(/\$/g, "$$$$") + "\n<!-- caption-end -->");
-  try { await gh("PATCH", `/issues/${n}`, { body }); await gh("POST", `/issues/${n}/labels`, { labels: ["approved"] }); $("dlg").close(); toast("Caption saved and approved."); load(); }
+  try {
+    await gh("PATCH", `/issues/${n}`, { body });
+    if (editMode !== "editcap") await gh("POST", `/issues/${n}/labels`, { labels: ["approved"] });
+    $("dlg").close(); toast(editMode === "editcap" ? "Caption updated." : "Caption saved and approved."); load();
+  }
   catch (err) { toast("That didn't save. Try again."); }
 });
 $("keyform").addEventListener("submit", e => { e.preventDefault(); token = $("key").value.trim(); if (!token) return; try { localStorage.setItem(KEY, token); } catch (err) {} $("key").value = ""; load(); });
 $("forget").addEventListener("click", () => { try { localStorage.removeItem(KEY); } catch (e) {} token = ""; showSetup("Key removed from this device."); });
-$("refresh").addEventListener("click", load);
+$("refresh").addEventListener("click", () => load());
 setInterval(paintClock, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && token) load(); });
 $("joinform").addEventListener("submit", async e => {
