@@ -87,6 +87,14 @@ a{color:var(--track)}
     <p class="foot" id="keyerr"></p>
   </div></section>
 
+  <section class="band" id="joinbox" hidden><div class="wrap setup">
+    <h2>Welcome! Enter the password</h2>
+    <p class="lead">You were invited to review TMIRCE photos. Type the password you were given. You only need to do this once on this device.</p>
+    <form id="joinform"><input id="joinpw" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
+    <div class="row"><button class="ok" type="submit" id="joinbtn">Open the review page</button></div></form>
+    <p class="foot" id="joinerr"></p>
+  </div></section>
+
   <div id="app" hidden>
     <section class="band"><div class="wrap">
       <h2>Photos to review</h2>
@@ -105,7 +113,7 @@ a{color:var(--track)}
       <h2>Recently posted</h2>
       <ul class="q" id="posted"></ul>
       <p class="foot" style="margin-top:24px">Hashtags added to every post: <span id="tags">…</span><br>
-      <button id="refresh">Refresh</button> <button id="forget">Forget key on this device</button></p>
+      <button id="refresh">Refresh</button> <button id="invite">Invite someone</button> <button id="forget">Forget key on this device</button></p>
     </div></section>
   </div>
 </main>
@@ -115,6 +123,14 @@ a{color:var(--track)}
   <p class="lead" style="margin-bottom:10px">Hashtags are added automatically, so leave them out.</p>
   <textarea id="captext" aria-label="Caption"></textarea>
   <div class="row"><button type="button" id="capcancel">Cancel</button><button class="ok" type="submit">Save caption &amp; approve</button></div>
+</form></dialog>
+<dialog id="invdlg"><form class="dlg" id="invform">
+  <h2>Invite someone</h2>
+  <p class="lead" style="margin-bottom:10px">Choose a password, then send them the link. Tell them the password separately (text or in person), never in the same email.</p>
+  <input id="invpw" type="text" autocomplete="off" placeholder="Password, e.g. three words: pancake-river-lantern" aria-label="Password for the invite">
+  <p class="foot" id="inverr" style="margin:8px 0 0"></p>
+  <div id="invout" hidden style="margin-top:14px"><label class="foot" for="invlink">Invite link</label><textarea id="invlink" readonly style="min-height:90px;font-size:14px"></textarea></div>
+  <div class="row"><button type="button" id="invclose">Close</button><button type="button" id="invcopy" hidden>Copy link</button><button class="ok" type="submit" id="invmake">Create invite link</button></div>
 </form></dialog>
 <div class="toast" id="toast" role="status"></div>
 
@@ -214,7 +230,7 @@ async function load() {
     queue = open.filter(i => labels(i).includes("approved"));
     posted.sort((a, b) => new Date(b.closed_at) - new Date(a.closed_at));
     lastPostedET = posted[0] ? etParts(new Date(posted[0].closed_at)) : null;
-    $("setup").hidden = true; $("app").hidden = false;
+    $("setup").hidden = true; $("joinbox").hidden = true; $("app").hidden = false;
     renderReview(); renderQueue(); renderPosted(posted); paintClock();
     const alerts = await gh("GET", "/issues?labels=bot-alert&state=open&per_page=5").catch(() => []);
     $("alerts").innerHTML = alerts.map(a => `<div class="warn"><b>${esc(a.title)}</b>. <a href="${esc(a.html_url)}">Details</a></div>`).join("");
@@ -224,7 +240,27 @@ async function load() {
     toast("Couldn't reach GitHub. Try Refresh.");
   }
 }
-function showSetup(msg) { $("app").hidden = true; $("setup").hidden = false; $("keyerr").textContent = msg || ""; }
+function showSetup(msg) { $("app").hidden = true; $("joinbox").hidden = true; $("setup").hidden = false; $("keyerr").textContent = msg || ""; }
+function showJoin() { $("app").hidden = true; $("setup").hidden = true; $("joinbox").hidden = false; }
+
+/* ---------- invites: the key is encrypted with a password; the link carries only the encrypted copy ---------- */
+const b64 = u8 => btoa(String.fromCharCode(...u8)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+async function pwKey(pw, salt) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 600000, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+async function makeInvite(pw) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await pwKey(pw, salt), new TextEncoder().encode(token)));
+  return location.origin + location.pathname + "#invite." + b64(salt) + "." + b64(iv) + "." + b64(ct);
+}
+async function openInvite(pw, code) {
+  const [salt, iv, ct] = code.split(".").map(unb64);
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, await pwKey(pw, salt), ct);
+  return new TextDecoder().decode(pt);
+}
+const inviteCode = () => (location.hash.match(/^#invite\.([\w-]+\.[\w-]+\.[\w-]+)$/) || [])[1];
 
 let topupTimer;
 async function topUp() {
@@ -264,7 +300,28 @@ $("forget").addEventListener("click", () => { try { localStorage.removeItem(KEY)
 $("refresh").addEventListener("click", load);
 setInterval(paintClock, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && token) load(); });
-if (token) load(); else showSetup();
+$("joinform").addEventListener("submit", async e => {
+  e.preventDefault(); const pw = $("joinpw").value; if (!pw) return;
+  $("joinbtn").disabled = true; $("joinerr").textContent = "Checking…";
+  try {
+    token = await openInvite(pw, inviteCode());
+    try { localStorage.setItem(KEY, token); } catch (err) {}
+    history.replaceState(null, "", location.pathname);
+    $("joinerr").textContent = ""; load();
+  } catch (err) { $("joinerr").textContent = "That password didn't match. Check it and try again."; }
+  $("joinbtn").disabled = false;
+});
+$("invite").addEventListener("click", () => { $("invpw").value = ""; $("invout").hidden = true; $("invcopy").hidden = true; $("inverr").textContent = ""; $("invdlg").showModal(); });
+$("invclose").addEventListener("click", () => $("invdlg").close());
+$("invform").addEventListener("submit", async e => {
+  e.preventDefault(); const pw = $("invpw").value.trim();
+  if (pw.length < 10) { $("inverr").textContent = "Use at least 10 characters. Three short words joined by dashes works well."; return; }
+  $("inverr").textContent = "Creating…";
+  try { $("invlink").value = await makeInvite(pw); $("invout").hidden = false; $("invcopy").hidden = false; $("inverr").textContent = "Done. Copy the link into your email, and share the password separately."; }
+  catch (err) { $("inverr").textContent = "Couldn't create the link in this browser."; }
+});
+$("invcopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("invlink").value); toast("Invite link copied."); } catch (err) { $("invlink").select(); toast("Select the link and copy it."); } });
+if (inviteCode() && !token) showJoin(); else if (token) { if (inviteCode()) history.replaceState(null, "", location.pathname); load(); } else showSetup();
 }
 </script>
 </body>
